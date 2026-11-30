@@ -42,6 +42,8 @@ const sifRoutes = require('./routes/sifRoutes');
 const salaryAdvanceRoutes = require('./routes/salaryAdvanceRoutes');
 const { initExpiryCron } = require('./services/expiryService');
 const { initVacationStatusCron } = require('./services/vacationStatusService');
+const { sendThreeDayPendingReminders } = require('./services/leaveApprovalWorkflowService');
+const cron = require('node-cron');
 const Employee = require('./models/Employee');
 
 
@@ -441,6 +443,10 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`🔌 Socket.io is enabled and listening for connections`);
   initExpiryCron(io);
   initVacationStatusCron(io);
+  // 3-day pending leave reminder cron - runs daily at 09:30 AM
+  cron.schedule('30 9 * * *', () => {
+    sendThreeDayPendingReminders().catch(err => console.error('[PendingLeaveReminder Cron] Error:', err));
+  });
 });
 
 module.exports = { app, server, io };

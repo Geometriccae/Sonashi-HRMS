@@ -19,6 +19,12 @@ const {
     sendLeaveApprovalConfirmationToEmployee,
 } = require('../services/adminLeaveEmailService');
 const {
+    initAndSendLeaveApprovalWorkflow,
+    handleManagerDecision,
+    sendThreeDayPendingReminders,
+    renderDecisionHtmlPage,
+} = require('../services/leaveApprovalWorkflowService');
+const {
     patchListCacheEmployee,
     invalidateListCache,
     invalidateApprovedLeavesCache,
@@ -843,6 +849,102 @@ router.get('/consistency-check', authMiddleware, async (req, res) => {
     }
 });
 
+// One-Click Manager Decision endpoint for email links (Public / token-secured)
+router.get('/decision', async (req, res) => {
+    try {
+        const { token, action } = req.query;
+        if (!token || !action) {
+            return res.status(400).send(renderDecisionHtmlPage({
+                title: 'Invalid Request',
+                heading: 'Invalid Decision Link',
+                status: 'Error',
+                message: 'The link you clicked is missing required parameters or is incomplete.',
+                isSuccess: false
+            }));
+        }
+
+        const io = req.app.get('io');
+        const result = await handleManagerDecision({
+            token,
+            action,
+            io
+        });
+
+        if (!result.success) {
+            return res.send(renderDecisionHtmlPage({
+                title: 'Notice - Leave Request',
+                heading: result.alreadyFinal ? 'Notice: Action Already Completed' : 'Action Failed',
+                status: result.status || 'Info',
+                message: result.message,
+                leave: result.leave,
+                isSuccess: false
+            }));
+        }
+
+        const isApproved = result.finalStatus === 'Approved';
+        const isRejected = result.finalStatus === 'Rejected';
+        return res.send(renderDecisionHtmlPage({
+            title: isApproved ? 'Leave Request Approved' : (isRejected ? 'Leave Request Rejected' : 'Response Recorded'),
+            heading: isApproved ? 'Leave Request Approved!' : (isRejected ? 'Leave Request Rejected' : 'Response Recorded'),
+            status: result.finalStatus,
+            message: result.message,
+            leave: result.leave,
+            managerName: result.managerName,
+            isSuccess: true
+        }));
+    } catch (err) {
+        console.error('Error handling manager decision GET:', err);
+        res.status(500).send(renderDecisionHtmlPage({
+            title: 'Error',
+            heading: 'Error Processing Request',
+            status: 'Error',
+            message: 'An unexpected error occurred while processing your request. Please try again or log in to the Sonashi HRMS.',
+            isSuccess: false
+        }));
+    }
+});
+
+// JSON API endpoint for manager decision (from UI or authenticated client)
+router.post('/decision', authMiddleware, async (req, res) => {
+    try {
+        const { token, leaveId, managerEmail, action, remarks } = req.body;
+        const io = req.app.get('io');
+
+        const result = await handleManagerDecision({
+            token,
+            leaveId,
+            managerEmail,
+            action,
+            remarks,
+            actorUser: req.user,
+            io
+        });
+
+        if (!result.success) {
+            return res.status(result.alreadyFinal ? 200 : 400).json(result);
+        }
+
+        res.json(result);
+    } catch (err) {
+        console.error('Error handling manager decision POST:', err);
+        res.status(500).json({ success: false, message: 'Server error processing manager decision', error: err.message });
+    }
+});
+
+// Manual trigger for 3-day pending reminders
+router.post('/run-reminders', authMiddleware, async (req, res) => {
+    try {
+        if (req.user.role !== 'admin' && req.user.role !== 'hr') {
+            return res.status(403).json({ message: 'Only admin or HR can trigger reminders' });
+        }
+        const results = await sendThreeDayPendingReminders();
+        res.json({ success: true, processed: results.length, details: results });
+    } catch (err) {
+        console.error('Error triggering reminders:', err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 // Create a new leave request
 router.post('/', authMiddleware, async (req, res) => {
     try {
@@ -985,27 +1087,21 @@ router.post('/', authMiddleware, async (req, res) => {
         };
         const isAdminLeave = String(requesterRole || '').toLowerCase() === 'admin';
 
-                if (savedRequest.status === 'Pending') {
-                    // If Approval Manager(s) were selected, send exclusively to them
-                    if (normalizedApprovalManagers.length > 0 || savedRequest.approvalManager) {
-                        sendApprovalManagerRequestEmail(savedRequest.toObject ? savedRequest.toObject() : savedRequest, {
-                            transporter: getLeaveTransporter(),
-                            submitter: req.user,
-                        }).catch(e => console.error('[Leave] Approval manager email error:', e?.message || e));
-                    } else if (isAdminLeave) {
-                        sendAdminLeaveSubmittedEmail(savedRequest.toObject ? savedRequest.toObject() : savedRequest, {
-                            transporter: getLeaveTransporter(),
-                            submitter: req.user,
-                        }).catch(e => console.error('[AdminLeave] Email to manager error:', e?.message || e));
-                } else {
-                    sendLeaveRequestToHodAndAdmin(leaveSnapshot)
-                        .then(() => console.log('[Leave] HOD/Admin email sent'))
-                        .catch(e => console.error('[Leave] HOD/Admin email error:', e));
+        if (savedRequest.status === 'Pending') {
+            // Initiate the multi-manager approval workflow (sends to kailash@sonashi.ae and mahesh@sonashi.ae)
+            initAndSendLeaveApprovalWorkflow(savedRequest, {
+                transporter: getLeaveTransporter(),
+                submitter: req.user,
+                io: req.app.get('io')
+            }).catch(e => console.error('[LeaveWorkflow] Approval workflow email error:', e?.message || e));
 
-                        sendPendingLeaveNotification(savedRequest.toObject(), { transporter: getLeaveTransporter() })
-                            .catch((e) => console.error('[Leave] Pending leave email error:', e?.message || e));
-                    }
-                }
+            if (isAdminLeave) {
+                sendAdminLeaveSubmittedEmail(savedRequest.toObject ? savedRequest.toObject() : savedRequest, {
+                    transporter: getLeaveTransporter(),
+                    submitter: req.user,
+                }).catch(e => console.error('[AdminLeave] Email to manager error:', e?.message || e));
+            }
+        }
 
                 if (!isPastLeave) {
                     const io = req.app.get('io');
@@ -1125,23 +1221,87 @@ router.put('/:id', authMiddleware, async (req, res) => {
         // Can approve Pending or HOD Approved requests
         if (currentStatus !== 'Pending' && currentStatus !== 'HOD Approved') {
             return res.status(400).json({
-                            message: 'Can only approve requests that are in Pending or HOD Approved status'
+                message: 'Can only approve requests that are in Pending or HOD Approved status'
             });
         }
-        // Final approval
+        // Final approval: Approval from ANY ONE manager is immediately sufficient
         updateData.status = 'Approved';
         updateData.adminApprovedBy = req.user.id;
         updateData.adminApprovedAt = new Date();
+
+        // Update managerApprovalResponses: mark this manager Approved, and close other pending manager(s)
+        const responses = Array.isArray(oldRequest.managerApprovalResponses) && oldRequest.managerApprovalResponses.length > 0
+            ? oldRequest.managerApprovalResponses.map(r => (r.toObject ? r.toObject() : { ...r }))
+            : [];
+        if (responses.length > 0) {
+            const uEmail = String(req.user.emailId || '').trim().toLowerCase();
+            const uName = String(req.user.username || '').trim().toLowerCase();
+            let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
+            if (idx === -1) idx = 0;
+            const currentMgr = responses[idx];
+            currentMgr.action = 'Approved';
+            currentMgr.respondedAt = new Date();
+            currentMgr.remarks = changeRemarks || `Approved by ${currentMgr.managerName}`;
+            responses.forEach((resp, i) => {
+                if (i !== idx && resp.action === 'Pending') {
+                    resp.action = 'Closed';
+                    resp.remarks = `Closed automatically after approval by ${currentMgr.managerName}`;
+                }
+            });
+            updateData.managerApprovalResponses = responses;
+            updateData.approvalDecision = {
+                finalStatus: 'Approved',
+                decidedBy: currentMgr.managerName,
+                decidedByEmail: currentMgr.managerEmail,
+                decidedAt: new Date(),
+                remarks: currentMgr.remarks
+            };
+        }
     } else if (status === 'Rejected') {
         // Can reject Pending or HOD Approved requests
         if (currentStatus !== 'Pending' && currentStatus !== 'HOD Approved') {
             return res.status(400).json({
-                            message: 'Can only reject requests that are in Pending or HOD Approved status'
+                message: 'Can only reject requests that are in Pending or HOD Approved status'
             });
         }
-        updateData.status = 'Rejected';
-        updateData.adminApprovedBy = req.user.id;
-        updateData.adminApprovedAt = new Date();
+
+        const responses = Array.isArray(oldRequest.managerApprovalResponses) && oldRequest.managerApprovalResponses.length > 0
+            ? oldRequest.managerApprovalResponses.map(r => (r.toObject ? r.toObject() : { ...r }))
+            : [];
+        if (responses.length > 0) {
+            const uEmail = String(req.user.emailId || '').trim().toLowerCase();
+            const uName = String(req.user.username || '').trim().toLowerCase();
+            let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
+            if (idx === -1) idx = 0;
+            const currentMgr = responses[idx];
+            currentMgr.action = 'Rejected';
+            currentMgr.respondedAt = new Date();
+            currentMgr.remarks = changeRemarks || `Rejected by ${currentMgr.managerName}`;
+
+            const allRejected = responses.every(r => r.action === 'Rejected');
+            if (allRejected) {
+                // If both reject, mark it Rejected
+                updateData.status = 'Rejected';
+                updateData.adminApprovedBy = req.user.id;
+                updateData.adminApprovedAt = new Date();
+                updateData.approvalDecision = {
+                    finalStatus: 'Rejected',
+                    decidedBy: currentMgr.managerName,
+                    decidedByEmail: currentMgr.managerEmail,
+                    decidedAt: new Date(),
+                    remarks: currentMgr.remarks
+                };
+            } else {
+                // If one manager rejects while the other is still pending, keep the overall request Pending!
+                updateData.status = 'Pending';
+                changeRemarks = `${currentMgr.managerName} recorded rejection. Request remains Pending awaiting other manager decision.`;
+            }
+            updateData.managerApprovalResponses = responses;
+        } else {
+            updateData.status = 'Rejected';
+            updateData.adminApprovedBy = req.user.id;
+            updateData.adminApprovedAt = new Date();
+        }
     }
 }
             // Regular employees cannot change status
@@ -1380,6 +1540,12 @@ if (updateData.status === 'HOD Approved' || updateData.status === 'Approved' || 
     const io = req.app.get('io');
     notifyLeaveStatusChange(io, updatedRequest, updateData.status, req.user.role)
         .catch((e) => console.error('[Leave] Status notification error:', e));
+} else if (updateData.managerApprovalResponses && auditRemarks && auditRemarks.includes('recorded rejection')) {
+    const io = req.app.get('io');
+    if (io) {
+        notifyLeaveStatusChange(io, updatedRequest, 'Pending (1 Rejection)', req.user.username || req.user.role)
+            .catch((e) => console.error('[Leave] Status notification error:', e));
+    }
 }
 
 res.json(updatedRequest);

@@ -101,7 +101,7 @@ function EditLeaveRequestModal({ isOpen, onClose, onSubmit, leaveRequest, allLea
         const visaSrc = req.employee?.visaExpiryDate || matchedEmp?.visaExpiryDate;
         const initialApprovalMgrs = Array.isArray(req.approvalManagers) && req.approvalManagers.length > 0
             ? req.approvalManagers
-            : (req.approvalManager ? [req.approvalManager] : []);
+            : (req.approvalManager ? [req.approvalManager] : ["Kailash", "Mahesh"]);
         setFormData({
             employeeId: matchedEmp?._id || empId,
             employeeName: empName,
@@ -363,7 +363,18 @@ function EditLeaveRequestModal({ isOpen, onClose, onSubmit, leaveRequest, allLea
                 label: opt.label || opt.value,
                 _id: opt._id,
             }));
-            setDynamicApprovalManagerOptions(mapped);
+            const defaultOpts = [
+                { value: "Kailash", label: "Kailash (kailash@sonashi.ae)" },
+                { value: "Mahesh", label: "Mahesh (mahesh@sonashi.ae)" },
+            ];
+            const existingVals = new Set(mapped.map(m => String(m.value).toLowerCase()));
+            const combined = [...mapped];
+            for (const d of defaultOpts) {
+                if (!existingVals.has(d.value.toLowerCase()) && !excludedSet.has(d.value.toLowerCase())) {
+                    combined.unshift(d);
+                }
+            }
+            setDynamicApprovalManagerOptions(combined);
         } catch (error) {
             console.error("Error fetching approval manager options:", error);
         }
