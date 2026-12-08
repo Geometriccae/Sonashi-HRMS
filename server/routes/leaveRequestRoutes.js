@@ -21,6 +21,7 @@ const {
 const {
     initAndSendLeaveApprovalWorkflow,
     handleManagerDecision,
+    sendAdminHrNotification,
     sendThreeDayPendingReminders,
     renderDecisionHtmlPage,
 } = require('../services/leaveApprovalWorkflowService');
@@ -347,8 +348,9 @@ async function syncEmployeeVacationStatus(leaveRequest) {
             patch.travellingDate = controllingLeave.travellingDate || controllingLeave.startDate;
             patch.leaveEndDate = controllingLeave.endDate;
             if (vacationStatus === 'Vacation Pending') {
-                // Future approved leave (Yet To Go): Last Working Day must remain blank
-                patch.lastWorkingDay = null;
+                if (controllingLeave.lastWorkingDay) {
+                    patch.lastWorkingDay = controllingLeave.lastWorkingDay;
+                }
                 patch.returnDate = null;
                 patch.firstWorkingDay = null;
             } else if (vacationStatus === 'On Vacation') {
@@ -1103,16 +1105,16 @@ router.post('/', authMiddleware, async (req, res) => {
             }
         }
 
-                if (!isPastLeave) {
-                    const io = req.app.get('io');
-                    notifyLeaveSubmitted(io, savedRequest)
-                        .catch((e) => console.error('[Leave] Notification error:', e));
-                }
-            } catch (error) {
-                console.error('Error creating leave request:', error);
-                res.status(400).json({ message: 'Error creating leave request', error: error.message });
-            }
-        });
+        if (!isPastLeave) {
+            const io = req.app.get('io');
+            notifyLeaveSubmitted(io, savedRequest)
+                .catch((e) => console.error('[Leave] Notification error:', e));
+        }
+    } catch (error) {
+        console.error('Error creating leave request:', error);
+        res.status(400).json({ message: 'Error creating leave request', error: error.message });
+    }
+});
 
 
 // Update leave request status (Admin/HOD) or edit request (Employee)
@@ -1206,371 +1208,390 @@ router.put('/:id', authMiddleware, async (req, res) => {
             else if (
                 userRole === 'admin' ||
                 userRole === 'viewer' ||
-              userRole === 'authorize_user' ||
-                    (oldRequest.approvalManagers || []).some(mgr => {
-                        const m = String(mgr || '').trim().toLowerCase();
-                        const uName = String(req.user.username || '').trim().toLowerCase();
-                        const uEmail = String(req.user.emailId || '').trim().toLowerCase();
-                        return m === uName || m === uEmail;
-                    }) || (oldRequest.approvalManager && (
-                        String(oldRequest.approvalManager).trim().toLowerCase() === String(req.user.username || '').trim().toLowerCase() ||
-                        String(oldRequest.approvalManager).trim().toLowerCase() === String(req.user.emailId || '').trim().toLowerCase()
-                    ))
+                userRole === 'authorize_user' ||
+                (oldRequest.approvalManagers || []).some(mgr => {
+                    const m = String(mgr || '').trim().toLowerCase();
+                    const uName = String(req.user.username || '').trim().toLowerCase();
+                    const uEmail = String(req.user.emailId || '').trim().toLowerCase();
+                    return m === uName || m === uEmail;
+                }) || (oldRequest.approvalManager && (
+                    String(oldRequest.approvalManager).trim().toLowerCase() === String(req.user.username || '').trim().toLowerCase() ||
+                    String(oldRequest.approvalManager).trim().toLowerCase() === String(req.user.emailId || '').trim().toLowerCase()
+                ))
             ) {
-    if (status === 'Approved') {
-        // Can approve Pending or HOD Approved requests
-        if (currentStatus !== 'Pending' && currentStatus !== 'HOD Approved') {
-            return res.status(400).json({
-                message: 'Can only approve requests that are in Pending or HOD Approved status'
-            });
-        }
-        // Final approval: Approval from ANY ONE manager is immediately sufficient
-        updateData.status = 'Approved';
-        updateData.adminApprovedBy = req.user.id;
-        updateData.adminApprovedAt = new Date();
+                if (status === 'Approved') {
+                    // Can approve Pending or HOD Approved requests
+                    if (currentStatus !== 'Pending' && currentStatus !== 'HOD Approved') {
+                        return res.status(400).json({
+                            message: 'Can only approve requests that are in Pending or HOD Approved status'
+                        });
+                    }
+                    // Final approval: Approval from ANY ONE manager is immediately sufficient
+                    updateData.status = 'Approved';
+                    updateData.adminApprovedBy = req.user.id;
+                    updateData.adminApprovedAt = new Date();
 
-        // Update managerApprovalResponses: mark this manager Approved, and close other pending manager(s)
-        const responses = Array.isArray(oldRequest.managerApprovalResponses) && oldRequest.managerApprovalResponses.length > 0
-            ? oldRequest.managerApprovalResponses.map(r => (r.toObject ? r.toObject() : { ...r }))
-            : [];
-        if (responses.length > 0) {
-            const uEmail = String(req.user.emailId || '').trim().toLowerCase();
-            const uName = String(req.user.username || '').trim().toLowerCase();
-            let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
-            if (idx === -1) idx = 0;
-            const currentMgr = responses[idx];
-            currentMgr.action = 'Approved';
-            currentMgr.respondedAt = new Date();
-            currentMgr.remarks = changeRemarks || `Approved by ${currentMgr.managerName}`;
-            responses.forEach((resp, i) => {
-                if (i !== idx && resp.action === 'Pending') {
-                    resp.action = 'Closed';
-                    resp.remarks = `Closed automatically after approval by ${currentMgr.managerName}`;
+                    // Update managerApprovalResponses: mark this manager Approved, and close other pending manager(s)
+                    const responses = Array.isArray(oldRequest.managerApprovalResponses) && oldRequest.managerApprovalResponses.length > 0
+                        ? oldRequest.managerApprovalResponses.map(r => (r.toObject ? r.toObject() : { ...r }))
+                        : [];
+                    if (responses.length > 0) {
+                        const uEmail = String(req.user.emailId || '').trim().toLowerCase();
+                        const uName = String(req.user.username || '').trim().toLowerCase();
+                        let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
+                        if (idx === -1) idx = 0;
+                        const currentMgr = responses[idx];
+                        currentMgr.action = 'Approved';
+                        currentMgr.respondedAt = new Date();
+                        currentMgr.remarks = changeRemarks || `Approved by ${currentMgr.managerName}`;
+                        responses.forEach((resp, i) => {
+                            if (i !== idx && resp.action === 'Pending') {
+                                resp.action = 'Closed';
+                                resp.remarks = `Closed automatically after approval by ${currentMgr.managerName}`;
+                            }
+                        });
+                        updateData.managerApprovalResponses = responses;
+                        updateData.approvalDecision = {
+                            finalStatus: 'Approved',
+                            decidedBy: currentMgr.managerName,
+                            decidedByEmail: currentMgr.managerEmail,
+                            decidedAt: new Date(),
+                            remarks: currentMgr.remarks
+                        };
+                    }
+                } else if (status === 'Rejected') {
+                    // Can reject Pending or HOD Approved requests
+                    if (currentStatus !== 'Pending' && currentStatus !== 'HOD Approved') {
+                        return res.status(400).json({
+                            message: 'Can only reject requests that are in Pending or HOD Approved status'
+                        });
+                    }
+
+                    const responses = Array.isArray(oldRequest.managerApprovalResponses) && oldRequest.managerApprovalResponses.length > 0
+                        ? oldRequest.managerApprovalResponses.map(r => (r.toObject ? r.toObject() : { ...r }))
+                        : [];
+                    if (responses.length > 0) {
+                        const uEmail = String(req.user.emailId || '').trim().toLowerCase();
+                        const uName = String(req.user.username || '').trim().toLowerCase();
+                        let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
+                        if (idx === -1) idx = 0;
+                        const currentMgr = responses[idx];
+                        currentMgr.action = 'Rejected';
+                        currentMgr.respondedAt = new Date();
+                        currentMgr.remarks = changeRemarks || `Rejected by ${currentMgr.managerName}`;
+
+                        const allRejected = responses.every(r => r.action === 'Rejected');
+                        if (allRejected) {
+                            // If both reject, mark it Rejected
+                            updateData.status = 'Rejected';
+                            updateData.adminApprovedBy = req.user.id;
+                            updateData.adminApprovedAt = new Date();
+                            updateData.approvalDecision = {
+                                finalStatus: 'Rejected',
+                                decidedBy: currentMgr.managerName,
+                                decidedByEmail: currentMgr.managerEmail,
+                                decidedAt: new Date(),
+                                remarks: currentMgr.remarks
+                            };
+                        } else {
+                            // If one manager rejects while the other is still pending, keep the overall request Pending!
+                            updateData.status = 'Pending';
+                            updateData._singleRejectionRemarks = `${currentMgr.managerName} recorded rejection. Request remains Pending awaiting other manager decision.`;
+                        }
+                        updateData.managerApprovalResponses = responses;
+                    } else {
+                        updateData.status = 'Rejected';
+                        updateData.adminApprovedBy = req.user.id;
+                        updateData.adminApprovedAt = new Date();
+                    }
                 }
-            });
-            updateData.managerApprovalResponses = responses;
-            updateData.approvalDecision = {
-                finalStatus: 'Approved',
-                decidedBy: currentMgr.managerName,
-                decidedByEmail: currentMgr.managerEmail,
-                decidedAt: new Date(),
-                remarks: currentMgr.remarks
-            };
-        }
-    } else if (status === 'Rejected') {
-        // Can reject Pending or HOD Approved requests
-        if (currentStatus !== 'Pending' && currentStatus !== 'HOD Approved') {
-            return res.status(400).json({
-                message: 'Can only reject requests that are in Pending or HOD Approved status'
-            });
-        }
-
-        const responses = Array.isArray(oldRequest.managerApprovalResponses) && oldRequest.managerApprovalResponses.length > 0
-            ? oldRequest.managerApprovalResponses.map(r => (r.toObject ? r.toObject() : { ...r }))
-            : [];
-        if (responses.length > 0) {
-            const uEmail = String(req.user.emailId || '').trim().toLowerCase();
-            const uName = String(req.user.username || '').trim().toLowerCase();
-            let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
-            if (idx === -1) idx = 0;
-            const currentMgr = responses[idx];
-            currentMgr.action = 'Rejected';
-            currentMgr.respondedAt = new Date();
-            currentMgr.remarks = changeRemarks || `Rejected by ${currentMgr.managerName}`;
-
-            const allRejected = responses.every(r => r.action === 'Rejected');
-            if (allRejected) {
-                // If both reject, mark it Rejected
-                updateData.status = 'Rejected';
-                updateData.adminApprovedBy = req.user.id;
-                updateData.adminApprovedAt = new Date();
-                updateData.approvalDecision = {
-                    finalStatus: 'Rejected',
-                    decidedBy: currentMgr.managerName,
-                    decidedByEmail: currentMgr.managerEmail,
-                    decidedAt: new Date(),
-                    remarks: currentMgr.remarks
-                };
-            } else {
-                // If one manager rejects while the other is still pending, keep the overall request Pending!
-                updateData.status = 'Pending';
-                changeRemarks = `${currentMgr.managerName} recorded rejection. Request remains Pending awaiting other manager decision.`;
             }
-            updateData.managerApprovalResponses = responses;
-        } else {
-            updateData.status = 'Rejected';
-            updateData.adminApprovedBy = req.user.id;
-            updateData.adminApprovedAt = new Date();
-        }
-    }
-}
             // Regular employees cannot change status
             else {
-    // Employees can only edit their own pending requests (not status)
-    // Status changes are ignored for regular employees
-}
-        }
-
-// Handle other field updates (for employee editing their own request).
-// employeeId from the form is Employee._id — resolve to User._id (or Employee._id if no User).
-if (employeeId && isObjectIdStr(String(employeeId))) {
-    const resolved = await resolveLeaveEmployeeTarget(employeeId, employeeName, null);
-    if (resolved.targetId) {
-        updateData.employee = resolved.targetId;
-    }
-    if (resolved.employeeName) {
-        updateData.employeeName = resolved.employeeName;
-    }
-    const empForIdentity = await Employee.findById(employeeId).select('_id employeeId').lean();
-    if (empForIdentity) {
-        Object.assign(updateData, identityFieldsFromEmployee(empForIdentity));
-    } else {
-        const asUser = await User.findById(employeeId).select('employeeId').lean();
-        if (asUser?.employeeId) {
-            const linked = await Employee.findById(asUser.employeeId).select('_id employeeId').lean();
-            if (linked) Object.assign(updateData, identityFieldsFromEmployee(linked));
-        }
-    }
-}
-if (employeeName && updateData.employeeName === undefined) updateData.employeeName = employeeName;
-if (company) updateData.company = company;
-if (req.body.department !== undefined) updateData.department = req.body.department;
-if (req.body.reportingManager !== undefined) updateData.reportingManager = req.body.reportingManager;
-if (req.body.approvalManagers !== undefined || req.body.approvalManager !== undefined) {
-    let normalized = [];
-    if (Array.isArray(req.body.approvalManagers)) {
-        normalized = req.body.approvalManagers.map(m => String(m).trim()).filter(Boolean);
-    } else if (typeof req.body.approvalManagers === 'string' && req.body.approvalManagers.trim()) {
-        normalized = req.body.approvalManagers.split(',').map(m => m.trim()).filter(Boolean);
-    } else if (req.body.approvalManager && typeof req.body.approvalManager === 'string' && req.body.approvalManager.trim()) {
-        normalized = [req.body.approvalManager.trim()];
-    }
-    updateData.approvalManagers = normalized;
-    updateData.approvalManager = normalized[0] || (typeof req.body.approvalManager === 'string' ? req.body.approvalManager.trim() : '');
-}
-if (leaveType) updateData.leaveType = leaveType;
-if (startDate) {
-    const parsed = new Date(startDate);
-    if (!Number.isNaN(parsed.getTime())) updateData.startDate = parsed;
-}
-if (endDate) {
-    const parsed = new Date(endDate);
-    if (!Number.isNaN(parsed.getTime())) updateData.endDate = parsed;
-}
-if (reason) updateData.reason = reason;
-if (req.body.isPastLeave !== undefined) {
-    updateData.isPastLeave = req.body.isPastLeave === true || req.body.isPastLeave === 'true';
-}
-if (req.body.requestAirfare !== undefined) {
-    updateData.requestAirfare = req.body.requestAirfare === true || req.body.requestAirfare === 'true';
-}
-
-if (req.body.visaExpiryDate) {
-    let employeeObjId = null;
-    if (employeeId) {
-        employeeObjId = employeeId;
-    } else if (oldRequest.employee) {
-        const user = await User.findById(oldRequest.employee).populate('employeeId');
-        if (user && user.employeeId) {
-            employeeObjId = user.employeeId._id || user.employeeId;
-        } else {
-            const usr = await User.findById(oldRequest.employee);
-            if (usr) {
-                const emp = await Employee.findOne({
-                    $or: [
-                        { employeeName: usr.username },
-                        { emailId: usr.emailId }
-                    ]
-                });
-                if (emp) {
-                    employeeObjId = emp._id;
-                }
+                // Employees can only edit their own pending requests (not status)
+                // Status changes are ignored for regular employees
             }
         }
-    }
-    if (employeeObjId) {
-        await Employee.findByIdAndUpdate(employeeObjId, { visaExpiryDate: new Date(req.body.visaExpiryDate) });
-        console.log(`[Leave] Updated Employee ${employeeObjId} visaExpiryDate to ${req.body.visaExpiryDate} on leave update`);
-    }
-}
 
-const effectiveStart = updateData.startDate || oldRequest.startDate;
-const effectiveEnd = updateData.endDate || oldRequest.endDate;
-if (updateData.startDate || updateData.endDate) {
-    if (req.body.leaveDays != null && Number.isFinite(Number(req.body.leaveDays))) {
-        updateData.leaveDays = Number(req.body.leaveDays);
-    } else if (oldRequest.importSource !== 'excel-master-tracker') {
-        updateData.leaveDays = excelLeaveDays(effectiveStart, effectiveEnd);
-    }
-}
+        const singleRejectionRemarks = updateData._singleRejectionRemarks || '';
+        delete updateData._singleRejectionRemarks;
 
-// Validate dates against Employee's Joining Date (DOJ)
-if (effectiveStart && effectiveEnd) {
-    const start = new Date(effectiveStart);
-    const end = new Date(effectiveEnd);
-    if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
-        let employeeObj = null;
-        if (employeeId) {
-            employeeObj = await Employee.findById(employeeId);
-        } else if (oldRequest.employee) {
-            const user = await User.findById(oldRequest.employee).populate('employeeId');
-            if (user && user.employeeId) {
-                employeeObj = user.employeeId;
+        // Handle other field updates (for employee editing their own request).
+        // employeeId from the form is Employee._id — resolve to User._id (or Employee._id if no User).
+        if (employeeId && isObjectIdStr(String(employeeId))) {
+            const resolved = await resolveLeaveEmployeeTarget(employeeId, employeeName, null);
+            if (resolved.targetId) {
+                updateData.employee = resolved.targetId;
+            }
+            if (resolved.employeeName) {
+                updateData.employeeName = resolved.employeeName;
+            }
+            const empForIdentity = await Employee.findById(employeeId).select('_id employeeId').lean();
+            if (empForIdentity) {
+                Object.assign(updateData, identityFieldsFromEmployee(empForIdentity));
             } else {
-                const usr = await User.findById(oldRequest.employee);
-                if (usr) {
-                    employeeObj = await Employee.findOne({
-                        $or: [
-                            { employeeName: usr.username },
-                            { emailId: usr.emailId }
-                        ]
-                    });
+                const asUser = await User.findById(employeeId).select('employeeId').lean();
+                if (asUser?.employeeId) {
+                    const linked = await Employee.findById(asUser.employeeId).select('_id employeeId').lean();
+                    if (linked) Object.assign(updateData, identityFieldsFromEmployee(linked));
+                }
+            }
+        }
+        if (employeeName && updateData.employeeName === undefined) updateData.employeeName = employeeName;
+        if (company) updateData.company = company;
+        if (req.body.department !== undefined) updateData.department = req.body.department;
+        if (req.body.reportingManager !== undefined) updateData.reportingManager = req.body.reportingManager;
+        if (req.body.approvalManagers !== undefined || req.body.approvalManager !== undefined) {
+            let normalized = [];
+            if (Array.isArray(req.body.approvalManagers)) {
+                normalized = req.body.approvalManagers.map(m => String(m).trim()).filter(Boolean);
+            } else if (typeof req.body.approvalManagers === 'string' && req.body.approvalManagers.trim()) {
+                normalized = req.body.approvalManagers.split(',').map(m => m.trim()).filter(Boolean);
+            } else if (req.body.approvalManager && typeof req.body.approvalManager === 'string' && req.body.approvalManager.trim()) {
+                normalized = [req.body.approvalManager.trim()];
+            }
+            updateData.approvalManagers = normalized;
+            updateData.approvalManager = normalized[0] || (typeof req.body.approvalManager === 'string' ? req.body.approvalManager.trim() : '');
+        }
+        if (leaveType) updateData.leaveType = leaveType;
+        if (startDate) {
+            const parsed = new Date(startDate);
+            if (!Number.isNaN(parsed.getTime())) updateData.startDate = parsed;
+        }
+        if (endDate) {
+            const parsed = new Date(endDate);
+            if (!Number.isNaN(parsed.getTime())) updateData.endDate = parsed;
+        }
+        if (reason) updateData.reason = reason;
+        if (req.body.isPastLeave !== undefined) {
+            updateData.isPastLeave = req.body.isPastLeave === true || req.body.isPastLeave === 'true';
+        }
+        if (req.body.requestAirfare !== undefined) {
+            updateData.requestAirfare = req.body.requestAirfare === true || req.body.requestAirfare === 'true';
+        }
+
+        if (req.body.visaExpiryDate) {
+            let employeeObjId = null;
+            if (employeeId) {
+                employeeObjId = employeeId;
+            } else if (oldRequest.employee) {
+                const user = await User.findById(oldRequest.employee).populate('employeeId');
+                if (user && user.employeeId) {
+                    employeeObjId = user.employeeId._id || user.employeeId;
+                } else {
+                    const usr = await User.findById(oldRequest.employee);
+                    if (usr) {
+                        const emp = await Employee.findOne({
+                            $or: [
+                                { employeeName: usr.username },
+                                { emailId: usr.emailId }
+                            ]
+                        });
+                        if (emp) {
+                            employeeObjId = emp._id;
+                        }
+                    }
+                }
+            }
+            if (employeeObjId) {
+                await Employee.findByIdAndUpdate(employeeObjId, { visaExpiryDate: new Date(req.body.visaExpiryDate) });
+                console.log(`[Leave] Updated Employee ${employeeObjId} visaExpiryDate to ${req.body.visaExpiryDate} on leave update`);
+            }
+        }
+
+        const effectiveStart = updateData.startDate || oldRequest.startDate;
+        const effectiveEnd = updateData.endDate || oldRequest.endDate;
+        if (updateData.startDate || updateData.endDate) {
+            if (req.body.leaveDays != null && Number.isFinite(Number(req.body.leaveDays))) {
+                updateData.leaveDays = Number(req.body.leaveDays);
+            } else if (oldRequest.importSource !== 'excel-master-tracker') {
+                updateData.leaveDays = excelLeaveDays(effectiveStart, effectiveEnd);
+            }
+        }
+
+        // Validate dates against Employee's Joining Date (DOJ)
+        if (effectiveStart && effectiveEnd) {
+            const start = new Date(effectiveStart);
+            const end = new Date(effectiveEnd);
+            if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
+                let employeeObj = null;
+                if (employeeId) {
+                    employeeObj = await Employee.findById(employeeId);
+                } else if (oldRequest.employee) {
+                    const user = await User.findById(oldRequest.employee).populate('employeeId');
+                    if (user && user.employeeId) {
+                        employeeObj = user.employeeId;
+                    } else {
+                        const usr = await User.findById(oldRequest.employee);
+                        if (usr) {
+                            employeeObj = await Employee.findOne({
+                                $or: [
+                                    { employeeName: usr.username },
+                                    { emailId: usr.emailId }
+                                ]
+                            });
+                        }
+                    }
+                }
+
+                if (employeeObj && employeeObj.doj) {
+                    const joiningDate = new Date(employeeObj.doj);
+                    joiningDate.setHours(0, 0, 0, 0);
+                    start.setHours(0, 0, 0, 0);
+                    end.setHours(0, 0, 0, 0);
+
+                    if (start < joiningDate || end < joiningDate) {
+                        return res.status(400).json({
+                            message: `Leave dates cannot be before the Employee's Joining Date (${joiningDate.toLocaleDateString('en-GB')})`
+                        });
+                    }
                 }
             }
         }
 
-        if (employeeObj && employeeObj.doj) {
-            const joiningDate = new Date(employeeObj.doj);
-            joiningDate.setHours(0, 0, 0, 0);
-            start.setHours(0, 0, 0, 0);
-            end.setHours(0, 0, 0, 0);
-
-            if (start < joiningDate || end < joiningDate) {
-                return res.status(400).json({
-                    message: `Leave dates cannot be before the Employee's Joining Date (${joiningDate.toLocaleDateString('en-GB')})`
-                });
+        // Derive Change Status audit (Created / Modified / Approved / Rejected / Cancelled / Error)
+        let auditStatus = null;
+        let auditRemarks = singleRejectionRemarks || changeRemarks || '';
+        if (changeStatus && CHANGE_STATUSES.includes(changeStatus)) {
+            auditStatus = changeStatus;
+        } else if (updateData.status === 'Rejected') {
+            auditStatus = 'Rejected';
+            auditRemarks = auditRemarks || 'Leave request rejected';
+        } else if (updateData.status === 'Cancelled') {
+            auditStatus = 'Cancelled';
+            auditRemarks = auditRemarks || 'Leave request cancelled';
+        } else if (updateData.status === 'Approved' || updateData.status === 'HOD Approved') {
+            auditStatus = 'Approved';
+            auditRemarks = auditRemarks || (updateData.status === 'HOD Approved' ? 'HOD approved leave request' : 'Leave request approved');
+        } else if (
+            singleRejectionRemarks ||
+            updateData.startDate ||
+            updateData.endDate ||
+            updateData.leaveType ||
+            updateData.reason ||
+            updateData.employeeName ||
+            updateData.company ||
+            updateData.department !== undefined ||
+            updateData.reportingManager !== undefined ||
+            updateData.requestAirfare !== undefined ||
+            updateData.isPastLeave !== undefined
+        ) {
+            auditStatus = 'Modified';
+            if (!auditRemarks) {
+                if (updateData.endDate && !updateData.startDate) {
+                    auditRemarks = 'Leave end date updated';
+                } else {
+                    auditRemarks = 'Leave request modified';
+                }
             }
         }
-    }
-}
 
-// Derive Change Status audit (Created / Modified / Approved / Rejected / Cancelled / Error)
-let auditStatus = null;
-let auditRemarks = changeRemarks || '';
-if (changeStatus && CHANGE_STATUSES.includes(changeStatus)) {
-    auditStatus = changeStatus;
-} else if (updateData.status === 'Rejected') {
-    auditStatus = 'Rejected';
-    auditRemarks = auditRemarks || 'Leave request rejected';
-} else if (updateData.status === 'Cancelled') {
-    auditStatus = 'Cancelled';
-    auditRemarks = auditRemarks || 'Leave request cancelled';
-} else if (updateData.status === 'Approved' || updateData.status === 'HOD Approved') {
-    auditStatus = 'Approved';
-    auditRemarks = auditRemarks || (updateData.status === 'HOD Approved' ? 'HOD approved leave request' : 'Leave request approved');
-} else if (
-    updateData.startDate ||
-    updateData.endDate ||
-    updateData.leaveType ||
-    updateData.reason ||
-    updateData.employeeName ||
-    updateData.company ||
-    updateData.department !== undefined ||
-    updateData.reportingManager !== undefined ||
-    updateData.requestAirfare !== undefined ||
-    updateData.isPastLeave !== undefined
-) {
-    auditStatus = 'Modified';
-    if (!auditRemarks) {
-        if (updateData.endDate && !updateData.startDate) {
-            auditRemarks = 'Leave end date updated';
-        } else {
-            auditRemarks = 'Leave request modified';
+        let historyEntry = null;
+        if (auditStatus) {
+            historyEntry = applyChangeAudit(updateData, auditStatus, req.user, auditRemarks);
         }
-    }
-}
 
-let historyEntry = null;
-if (auditStatus) {
-    historyEntry = applyChangeAudit(updateData, auditStatus, req.user, auditRemarks);
-}
+        const updateOps = Object.keys(updateData).length
+            ? (historyEntry
+                ? { $set: updateData, $push: { statusChangeHistory: historyEntry } }
+                : { $set: updateData })
+            : null;
 
-const updateOps = Object.keys(updateData).length
-    ? (historyEntry
-        ? { $set: updateData, $push: { statusChangeHistory: historyEntry } }
-        : { $set: updateData })
-    : null;
-
-if (!updateOps) {
-    return res.json(oldRequest);
-}
-
-const updatedRequest = await LeaveRequest.findByIdAndUpdate(
-    req.params.id,
-    updateOps,
-    { new: true, runValidators: true }
-).populate('employee', 'username emailId')
-    .populate('hodApprovedBy', 'username')
-    .populate('adminApprovedBy', 'username')
-    .populate('changedByUser', 'username');
-
-invalidateLeaveListCache();
-await syncEmployeeVacationStatus(updatedRequest);
-
-if (updateData.status === 'HOD Approved' || updateData.status === 'Approved' || updateData.status === 'Rejected') {
-    if (isAdminLeave) {
-        if (updateData.status === 'Approved') {
-            sendAdminLeaveApprovedEmail(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
-                manager: req.user,
-                remarks: auditRemarks,
-                transporter: getLeaveTransporter(),
-            }).catch(e => console.error('[AdminLeave] Approved email error:', e?.message || e));
-        } else if (updateData.status === 'Rejected') {
-            sendAdminLeaveRejectedEmail(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
-                manager: req.user,
-                remarks: auditRemarks,
-                transporter: getLeaveTransporter(),
-            }).catch(e => console.error('[AdminLeave] Rejected email error:', e?.message || e));
+        if (!updateOps) {
+            return res.json(oldRequest);
         }
-    } else {
-        sendLeaveStatusToEmployee(updatedRequest, updateData.status)
-            .then(() => console.log('[Leave] Employee status email sent'))
-            .catch(e => console.error('[Leave] Employee status email error:', e));
-    }
 
-    // Always notify the employee when leave request is approved
-    if (updateData.status === 'Approved') {
-        sendLeaveApprovalConfirmationToEmployee(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
-            manager: req.user,
-            remarks: auditRemarks,
-            transporter: getLeaveTransporter(),
-        }).catch(e => console.error('[Leave] Employee approval confirmation email error:', e?.message || e));
-    }
+        const updatedRequest = await LeaveRequest.findByIdAndUpdate(
+            req.params.id,
+            updateOps,
+            { new: true, runValidators: true }
+        ).populate('employee', 'username emailId')
+            .populate('hodApprovedBy', 'username')
+            .populate('adminApprovedBy', 'username')
+            .populate('changedByUser', 'username');
 
-    const io = req.app.get('io');
-    notifyLeaveStatusChange(io, updatedRequest, updateData.status, req.user.role)
-        .catch((e) => console.error('[Leave] Status notification error:', e));
-} else if (updateData.managerApprovalResponses && auditRemarks && auditRemarks.includes('recorded rejection')) {
-    const io = req.app.get('io');
-    if (io) {
-        notifyLeaveStatusChange(io, updatedRequest, 'Pending (1 Rejection)', req.user.username || req.user.role)
-            .catch((e) => console.error('[Leave] Status notification error:', e));
-    }
-}
+        invalidateLeaveListCache();
+        await syncEmployeeVacationStatus(updatedRequest);
 
-res.json(updatedRequest);
+        if (updateData.status === 'HOD Approved' || updateData.status === 'Approved' || updateData.status === 'Rejected') {
+            if (isAdminLeave) {
+                if (updateData.status === 'Approved') {
+                    sendAdminLeaveApprovedEmail(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
+                        manager: req.user,
+                        remarks: auditRemarks,
+                        transporter: getLeaveTransporter(),
+                    }).catch(e => console.error('[AdminLeave] Approved email error:', e?.message || e));
+                } else if (updateData.status === 'Rejected') {
+                    sendAdminLeaveRejectedEmail(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
+                        manager: req.user,
+                        remarks: auditRemarks,
+                        transporter: getLeaveTransporter(),
+                    }).catch(e => console.error('[AdminLeave] Rejected email error:', e?.message || e));
+                }
+            } else {
+                sendLeaveStatusToEmployee(updatedRequest, updateData.status)
+                    .then(() => console.log('[Leave] Employee status email sent'))
+                    .catch(e => console.error('[Leave] Employee status email error:', e));
+            }
+
+            // Always notify the employee when leave request is approved
+            if (updateData.status === 'Approved') {
+                sendLeaveApprovalConfirmationToEmployee(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
+                    manager: req.user,
+                    remarks: auditRemarks,
+                    transporter: getLeaveTransporter(),
+                }).catch(e => console.error('[Leave] Employee approval confirmation email error:', e?.message || e));
+
+                // Notify HR (hr@sonashi.ae) & Admin that leave has been approved and is ready for HR review
+                const transporter = getLeaveTransporter();
+                if (transporter) {
+                    const approverName = updatedRequest.approvalDecision?.decidedBy || actorName(req.user);
+                    sendAdminHrNotification({
+                        leave: updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest,
+                        managerName: approverName,
+                        action: 'Approved',
+                        overallStatus: 'Approved',
+                        remarks: auditRemarks,
+                        transporter,
+                        sender: `"Sonashi HRMS" <${process.env.EMAIL_USER}>`,
+                    }).catch(e => console.error('[LeaveWorkflow] HR approval email error:', e?.message || e));
+                }
+            }
+
+            const io = req.app.get('io');
+            notifyLeaveStatusChange(io, updatedRequest, updateData.status, req.user.role)
+                .catch((e) => console.error('[Leave] Status notification error:', e));
+        } else if (updateData.managerApprovalResponses && auditRemarks && auditRemarks.includes('recorded rejection')) {
+            const io = req.app.get('io');
+            if (io) {
+                notifyLeaveStatusChange(io, updatedRequest, 'Pending (1 Rejection)', req.user.username || req.user.role)
+                    .catch((e) => console.error('[Leave] Status notification error:', e));
+            }
+        }
+
+        res.json(updatedRequest);
     } catch (error) {
-    console.error('Error updating leave request:', error);
-    try {
-        // Best-effort Error audit when update fails after leave was found
-        if (req.params?.id && req.user) {
-            const errEntry = buildChangeEntry('Error', req.user, error.message || 'Error updating leave request');
-            await LeaveRequest.findByIdAndUpdate(req.params.id, {
-                $set: {
-                    changeStatus: errEntry.changeStatus,
-                    changedBy: errEntry.changedBy,
-                    changedByUser: errEntry.changedByUser,
-                    changedOn: errEntry.changedOn,
-                    changeRemarks: errEntry.remarks,
-                },
-                $push: { statusChangeHistory: errEntry },
-            });
+        console.error('Error updating leave request:', error);
+        try {
+            // Best-effort Error audit when update fails after leave was found
+            if (req.params?.id && req.user) {
+                const errEntry = buildChangeEntry('Error', req.user, error.message || 'Error updating leave request');
+                await LeaveRequest.findByIdAndUpdate(req.params.id, {
+                    $set: {
+                        changeStatus: errEntry.changeStatus,
+                        changedBy: errEntry.changedBy,
+                        changedByUser: errEntry.changedByUser,
+                        changedOn: errEntry.changedOn,
+                        changeRemarks: errEntry.remarks,
+                    },
+                    $push: { statusChangeHistory: errEntry },
+                });
+            }
+        } catch (auditErr) {
+            console.error('Error writing leave Error audit:', auditErr);
         }
-    } catch (auditErr) {
-        console.error('Error writing leave Error audit:', auditErr);
+        res.status(400).json({ message: 'Error updating leave request', error: error.message });
     }
-    res.status(400).json({ message: 'Error updating leave request', error: error.message });
-}
 });
 
 // Revert (cancel) an unavailed approved leave — credits balance back by excluding from entitlement calculations

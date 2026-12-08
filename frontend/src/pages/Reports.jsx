@@ -39,6 +39,7 @@ import {
   toSearchableEmployeeOption,
   filterReactSelectEmployeeOption,
 } from "../utils/employeeStatusDisplay";
+import { displayEmployeeEmail } from "../utils/employeeEmailDisplay";
 import { findLinkedEmployee, formatVacationStatusLabel, mergeEffectiveVacationStatuses, formatExperienceLabel } from "../utils/yetToGoHelpers";
 import { useUrlListView } from "../hooks/usePersistedListPage";
 
@@ -134,7 +135,7 @@ const mapEmployeeMasterRow = (e) => {
     "Joining Date": formatReportDate(e.doj),
     "Employment Status": formatEmployeeStatusDisplay(e),
     "Employee Status (Raw)": e.employeeStatus || "",
-    Email: e.emailId || "",
+    Email: displayEmployeeEmail(e.emailId, ""),
     "Contact Number": e.mobile || "",
     "Reporting Manager": e.reportingManager || "",
     "Notice Period": e.noticePeriod || "",
@@ -1393,13 +1394,10 @@ function Reports() {
       if (built.isIndividual) {
         alert(`Individual SIF exported for ${built.empLabel} (Person Code ${built.personCode}, Employer ID ${employerId}).`);
       } else {
-        const companyNote = result.excludedByCompany > 0
-          ? ` ${result.excludedByCompany} employee(s) excluded (different company code).`
+        const skipNote = result.skippedCount > 0
+          ? ` ${result.skippedCount} selected employee(s) excluded/skipped.`
           : "";
-        const skipNote = result.skippedCount > result.excludedByCompany
-          ? ` ${result.skippedCount - result.excludedByCompany} skipped due to missing data.`
-          : "";
-        alert(`Company SIF exported (${result.edrCount} records for Employer ID ${employerId}).${companyNote}${skipNote}`);
+        alert(`Company SIF exported (${result.edrCount} records for Employer ID ${employerId}).${skipNote}`);
       }
       return;
     }
@@ -1446,18 +1444,23 @@ function Reports() {
         ? (selectedEmployer.companyName ? `${selectedEmployer.companyName} (${selectedEmployer.employerId})` : `Employer ID: ${selectedEmployer.employerId}`)
         : (isAllEmployersSelected ? "All Companies" : "");
 
+      const selectedPeriod = [filterMonth !== "All" ? filterMonth : null, filterYear !== "All" ? filterYear : null]
+        .filter(Boolean)
+        .join(" ");
+
       await exportToPDF(exportData, "Salary_Report", {
-        title: "SALARY REPORT",
-        period: [filterMonth !== "All" ? filterMonth : null, filterYear !== "All" ? filterYear : null]
-          .filter(Boolean)
-          .join(" ") || "All periods",
+        title: selectedPeriod ? `SALARY REPORT — ${selectedPeriod.toUpperCase()}` : "SALARY REPORT",
+        period: selectedPeriod || "All periods",
         employeeScope:
           filterEmployee && filterEmployee !== "All"
             ? filterEmployee
             : (companyScope ? companyScope : "All Employees"),
-        extraMeta: selectedEmployer
-          ? `Employer: ${selectedEmployer.companyName ? `${selectedEmployer.companyName}  |  ` : ""}Employer ID: ${selectedEmployer.employerId}`
-          : null,
+        extraMeta: [
+          selectedPeriod ? `Payroll Month: ${selectedPeriod}` : null,
+          selectedEmployer
+            ? `Employer: ${selectedEmployer.companyName ? `${selectedEmployer.companyName}  |  ` : ""}Employer ID: ${selectedEmployer.employerId}`
+            : null,
+        ].filter(Boolean).join("  |  ") || null,
       });
     }
   };
@@ -2104,73 +2107,103 @@ function Reports() {
                             Download Employee Details & SIF Summary PDF
                           </button>
                         </div>
-                      <div className={styles.sifEmployerHint}>
-                        {filterEmployee && filterEmployee !== "All"
-                          ? "Employer ID is auto-filled from the selected employee’s company assignment. You can still change it if needed."
-                          : isAllEmployersSelected
-                            ? `All companies combines every employer (${sifAllEligibleCount} eligible) into one file so you can view the grand total easily.`
-                            : "Pick one Employer ID, or All companies for every eligible employee across all companies in one download."}
+                        <div className={styles.sifEmployerHint}>
+                          {filterEmployee && filterEmployee !== "All"
+                            ? "Employer ID is auto-filled from the selected employee’s company assignment. You can still change it if needed."
+                            : isAllEmployersSelected
+                              ? `All companies combines every employer (${sifAllEligibleCount} eligible) into one file so you can view the grand total easily.`
+                              : "Pick one Employer ID, or All companies for every eligible employee across all companies in one download."}
+                        </div>
                       </div>
                     </div>
                   </div>
+                )}
+
+                {/* Format */}
+                <div className={styles["form-row"]}>
+                  <div className={styles["form-label"]}>Select Format</div>
+                  <div className={styles["form-field"]}>
+                    <select className={styles["select-field"]} value={format} onChange={e => setFormat(e.target.value)}>
+                      <option value="">Select a format</option>
+                      {formats.map(f => <option key={f} value={f}>{f}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                {error && <div className={styles.errorMessage}>{error}</div>}
+
+              </div>
+
+              {showPreview && previewData.length > 0 && (
+                <div className={styles["preview-section"]}>
+                  <div className={styles["preview-title-row"]}>
+                    <div className={styles["report-title"]}>Report Preview ({reportType})</div>
+                    <div className={styles["preview-subtitle"]}>Showing {previewData.length} records</div>
+                  </div>
+                  <div className={styles["preview-table-container"]}>
+                    <table className={styles["preview-table"]}>
+                      <thead>
+                        <tr>
+                          {previewHeaders.map(h => (
+                            <th key={h}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.map((row, idx) => (
+                          <tr key={idx}>
+                            {previewHeaders.map(h => <td key={h}>{row[h] !== null && row[h] !== undefined ? String(row[h]) : ""}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {previewData.length > 0 && (
+                    <div className={styles.previewNote}>
+                      Scroll inside the table to view all records. Use Generate to download the full report as Excel, PDF{reportType === "Salary report" ? ", or SIF" : ""}.
+                    </div>
+                  )}
                 </div>
               )}
-
-              {/* Format */}
-              <div className={styles["form-row"]}>
-                <div className={styles["form-label"]}>Select Format</div>
-                <div className={styles["form-field"]}>
-                  <select className={styles["select-field"]} value={format} onChange={e => setFormat(e.target.value)}>
-                    <option value="">Select a format</option>
-                    {formats.map(f => <option key={f} value={f}>{f}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              {error && <div className={styles.errorMessage}>{error}</div>}
-
             </div>
-
-            {showPreview && previewData.length > 0 && (
-              <div className={styles["preview-section"]}>
-                <div className={styles["preview-title-row"]}>
-                  <div className={styles["report-title"]}>Report Preview ({reportType})</div>
-                  <div className={styles["preview-subtitle"]}>Showing {previewData.length} records</div>
-                </div>
-                <div className={styles["preview-table-container"]}>
-                  <table className={styles["preview-table"]}>
-                    <thead>
-                      <tr>
-                        {previewHeaders.map(h => (
-                          <th key={h}>{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {previewData.map((row, idx) => (
-                        <tr key={idx}>
-                          {previewHeaders.map(h => <td key={h}>{row[h] !== null && row[h] !== undefined ? String(row[h]) : ""}</td>)}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                {previewData.length > 0 && (
-                  <div className={styles.previewNote}>
-                    Scroll inside the table to view all records. Use Generate to download the full report as Excel, PDF{reportType === "Salary report" ? ", or SIF" : ""}.
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
           </div>
 
         </PageBody>
-            </main>
+      </main>
 
-            {sifImportOpen && (
-              <div
-                className={styles.sifImportOverlay}
+      {sifImportOpen && (
+        <div
+          className={styles.sifImportOverlay}
+          onClick={() => {
+            if (!sifImporting) {
+              setSifImportOpen(false);
+              setSifDragOver(false);
+              setSifPreviewRows([]);
+              setSifPreviewFile(null);
+            }
+          }}
+        >
+          <div
+            className={`${styles.sifImportModal} ${sifPreviewRows.length > 0 ? styles.sifImportModalWide : ""}`}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sif-import-title"
+          >
+            <div className={styles.sifImportHeader}>
+              <div>
+                <h3 id="sif-import-title" className={styles.sifImportTitle}>
+                  Import SIF / Excel
+                </h3>
+                <p className={styles.sifImportSubtitle}>
+                  {sifPreviewRows.length > 0
+                    ? `Preview — ${sifPreviewRows.length} record(s) found in ${sifPreviewFile?.name || "file"}`
+                    : "Drag and drop your salary file, or browse to upload."}
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.sifImportClose}
                 onClick={() => {
                   if (!sifImporting) {
                     setSifImportOpen(false);
@@ -2179,145 +2212,115 @@ function Reports() {
                     setSifPreviewFile(null);
                   }
                 }}
+                disabled={sifImporting}
+                aria-label="Close"
               >
-                <div
-                  className={`${styles.sifImportModal} ${sifPreviewRows.length > 0 ? styles.sifImportModalWide : ""}`}
-                  onClick={(e) => e.stopPropagation()}
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="sif-import-title"
-                >
-                  <div className={styles.sifImportHeader}>
-                    <div>
-                      <h3 id="sif-import-title" className={styles.sifImportTitle}>
-                        Import SIF / Excel
-                      </h3>
-                      <p className={styles.sifImportSubtitle}>
-                        {sifPreviewRows.length > 0
-                          ? `Preview — ${sifPreviewRows.length} record(s) found in ${sifPreviewFile?.name || "file"}`
-                          : "Drag and drop your salary file, or browse to upload."}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className={styles.sifImportClose}
-                      onClick={() => {
-                        if (!sifImporting) {
-                          setSifImportOpen(false);
-                          setSifDragOver(false);
-                          setSifPreviewRows([]);
-                          setSifPreviewFile(null);
-                        }
-                      }}
-                      disabled={sifImporting}
-                      aria-label="Close"
-                    >
-                      ×
-                    </button>
-                  </div>
+                ×
+              </button>
+            </div>
 
-                  {sifPreviewRows.length === 0 ? (
-                    <div
-                      className={`${styles.sifDropZone} ${sifDragOver ? styles.sifDropZoneActive : ""} ${sifImporting ? styles.sifDropZoneDisabled : ""}`}
-                      onDragEnter={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!sifImporting) setSifDragOver(true);
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!sifImporting) setSifDragOver(true);
-                      }}
-                      onDragLeave={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSifDragOver(false);
-                      }}
-                      onDrop={handleSifDrop}
-                      onClick={() => {
-                        if (!sifImporting) sifInputRef.current?.click();
-                      }}
-                    >
-                      <div className={styles.sifDropIcon} aria-hidden="true">
-                        ⬆
-                      </div>
-                      <p className={styles.sifDropTitle}>
-                        {sifDragOver
-                          ? "Drop file to import"
-                          : "Drag & drop file here"}
-                      </p>
-                      <p className={styles.sifDropHint}>
-                        Supports .SIF, .xlsx, .xls, .csv, .txt
-                      </p>
-                      <button
-                        type="button"
-                        className={styles.sifBrowseButton}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          sifInputRef.current?.click();
-                        }}
-                      >
-                        Browse files
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className={styles.sifPreviewTableWrap}>
-                        <table className={styles.sifPreviewTable}>
-                          <thead>
-                            <tr>
-                              {SIF_HEADERS.filter((h) => sifPreviewRows.some((r) => r[h] !== undefined && r[h] !== "")).map((h) => (
-                                <th key={h} className={SIF_RED_HEADERS.has(h) ? styles.sifRedHeader : undefined}>{h}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {sifPreviewRows.slice(0, 200).map((row, idx) => (
-                              <tr key={idx}>
-                                {SIF_HEADERS.filter((h) => sifPreviewRows.some((r) => r[h] !== undefined && r[h] !== "")).map((h) => (
-                                  <td key={h}>{row[h] !== undefined && row[h] !== null ? String(row[h]) : ""}</td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                        {sifPreviewRows.length > 200 && (
-                          <p className={styles.sifPreviewTruncated}>
-                            Showing first 200 of {sifPreviewRows.length} rows
-                          </p>
-                        )}
-                      </div>
-                      <div className={styles.sifPreviewActions}>
-                        <button
-                          type="button"
-                          className={styles["cancel-button"]}
-                          onClick={() => {
-                            setSifPreviewRows([]);
-                            setSifPreviewFile(null);
-                          }}
-                          disabled={sifImporting}
-                        >
-                          Back
-                        </button>
-                        <button
-                          type="button"
-                          className={styles["generate-button"]}
-                          onClick={confirmSifImport}
-                          disabled={sifImporting}
-                        >
-                          {sifImporting ? "Importing..." : `Confirm Import (${sifPreviewRows.length} rows)`}
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  {error && <div className={styles.sifImportError}>{error}</div>}
+            {sifPreviewRows.length === 0 ? (
+              <div
+                className={`${styles.sifDropZone} ${sifDragOver ? styles.sifDropZoneActive : ""} ${sifImporting ? styles.sifDropZoneDisabled : ""}`}
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!sifImporting) setSifDragOver(true);
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!sifImporting) setSifDragOver(true);
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSifDragOver(false);
+                }}
+                onDrop={handleSifDrop}
+                onClick={() => {
+                  if (!sifImporting) sifInputRef.current?.click();
+                }}
+              >
+                <div className={styles.sifDropIcon} aria-hidden="true">
+                  ⬆
                 </div>
+                <p className={styles.sifDropTitle}>
+                  {sifDragOver
+                    ? "Drop file to import"
+                    : "Drag & drop file here"}
+                </p>
+                <p className={styles.sifDropHint}>
+                  Supports .SIF, .xlsx, .xls, .csv, .txt
+                </p>
+                <button
+                  type="button"
+                  className={styles.sifBrowseButton}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sifInputRef.current?.click();
+                  }}
+                >
+                  Browse files
+                </button>
               </div>
+            ) : (
+              <>
+                <div className={styles.sifPreviewTableWrap}>
+                  <table className={styles.sifPreviewTable}>
+                    <thead>
+                      <tr>
+                        {SIF_HEADERS.filter((h) => sifPreviewRows.some((r) => r[h] !== undefined && r[h] !== "")).map((h) => (
+                          <th key={h} className={SIF_RED_HEADERS.has(h) ? styles.sifRedHeader : undefined}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sifPreviewRows.slice(0, 200).map((row, idx) => (
+                        <tr key={idx}>
+                          {SIF_HEADERS.filter((h) => sifPreviewRows.some((r) => r[h] !== undefined && r[h] !== "")).map((h) => (
+                            <td key={h}>{row[h] !== undefined && row[h] !== null ? String(row[h]) : ""}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {sifPreviewRows.length > 200 && (
+                    <p className={styles.sifPreviewTruncated}>
+                      Showing first 200 of {sifPreviewRows.length} rows
+                    </p>
+                  )}
+                </div>
+                <div className={styles.sifPreviewActions}>
+                  <button
+                    type="button"
+                    className={styles["cancel-button"]}
+                    onClick={() => {
+                      setSifPreviewRows([]);
+                      setSifPreviewFile(null);
+                    }}
+                    disabled={sifImporting}
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    className={styles["generate-button"]}
+                    onClick={confirmSifImport}
+                    disabled={sifImporting}
+                  >
+                    {sifImporting ? "Importing..." : `Confirm Import (${sifPreviewRows.length} rows)`}
+                  </button>
+                </div>
+              </>
             )}
+
+            {error && <div className={styles.sifImportError}>{error}</div>}
           </div>
-          );
+        </div>
+      )}
+    </div>
+  );
 }
 
-          export default Reports;
+export default Reports;

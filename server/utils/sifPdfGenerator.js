@@ -68,8 +68,10 @@ function buildSifPdfDataset({
   month,
   skipped = [],
   excludedByCompany = 0,
+  attendanceRecords = [],
+  leaveRequests = [],
 }) {
-  const payload = buildEdrPayload(employees, year, month);
+  const payload = buildEdrPayload(employees, year, month, { attendanceRecords, leaveRequests });
   const excludedRows = dedupeExcluded([payload.skipped, skipped]);
   const companyListed = excludedRows.filter((row) =>
     /does not match selected Employer ID|Missing company assignment|company mismatch/i.test(
@@ -78,6 +80,8 @@ function buildSifPdfDataset({
   ).length;
   const totalExcludedCount =
     excludedRows.length + Math.max(0, (Number(excludedByCompany) || 0) - companyListed);
+  const includedCount = payload.includedEmployees.length;
+  const totalSelectedCount = includedCount + totalExcludedCount;
 
   let totalBasic = 0;
   let totalHra = 0;
@@ -99,9 +103,10 @@ function buildSifPdfDataset({
     totalAllowances,
     totalDeductions,
     totalNetSalary: payload.totalSalary,
-    includedCount: payload.includedEmployees.length,
+    includedCount,
     excludedRows,
     totalExcludedCount,
+    totalSelectedCount,
     edrCount: payload.edrLines.length,
   };
 }
@@ -125,6 +130,8 @@ function generateSifPdf({
   excludedByCompany = 0,
   fileRef = "",
   fileName = "",
+  attendanceRecords = [],
+  leaveRequests = [],
 }) {
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -136,8 +143,8 @@ function generateSifPdf({
     ? generatedDate.toLocaleString("en-GB", { timeZone: "Asia/Dubai" })
     : String(generatedDate);
 
-  const dataset = buildSifPdfDataset({ employees, year, month, skipped, excludedByCompany });
-  const { totalBasic, totalHra, totalAllowances, totalDeductions, totalNetSalary, excludedRows, totalExcludedCount } = dataset;
+  const dataset = buildSifPdfDataset({ employees, year, month, skipped, excludedByCompany, attendanceRecords, leaveRequests });
+  const { totalBasic, totalHra, totalAllowances, totalDeductions, totalNetSalary, excludedRows, totalExcludedCount, totalSelectedCount } = dataset;
 
   const employeeRows = dataset.rows.map(({ emp, money }, idx) => {
     const agent = getAgentCode(emp);
@@ -174,11 +181,16 @@ function generateSifPdf({
   doc.setTextColor(255, 255, 255);
   doc.text("SONASHI HRMS — SIF SUPPORTING REPORT & EMPLOYEE DETAILS", 14, 11);
 
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.setTextColor(255, 255, 255);
+  doc.text(`Payroll Month: ${periodText}`, pageWidth - 14, 11, { align: "right" });
+
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(203, 213, 225); // slate-300
   doc.text(
-    `Wages Protection System (WPS) Supporting Document | Scope: ${
+    `Wages Protection System (WPS) Supporting Document | Payroll Period: ${periodText} | Scope: ${
       isIndividual
         ? "Individual Employee Export"
         : isAllCompanies
@@ -259,7 +271,7 @@ function generateSifPdf({
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(15, 23, 42);
-  doc.text(`Total Employees Included: ${dataset.includedCount}`, card3X + 4, currentY + 12);
+  doc.text(`Selected: ${totalSelectedCount} | Included: ${dataset.includedCount} | Excluded: ${totalExcludedCount}`, card3X + 4, currentY + 12);
   doc.text(`Total Deductions: ${formatCurrency(totalDeductions)}`, card3X + 4, currentY + 17);
   doc.setFont("helvetica", "bold");
   doc.text(`Final Net SIF Payable: ${formatCurrency(totalNetSalary)}`, card3X + 4, currentY + 22);
@@ -272,14 +284,14 @@ function generateSifPdf({
   if (totalExcludedCount > 0) {
     doc.setTextColor(194, 65, 12); // amber
     doc.text(
-      `* Validation Note: ${dataset.includedCount} record(s) valid and included in SIF. ${totalExcludedCount} record(s) excluded/skipped due to missing data or company mismatch.`,
+      `* Validation Note: ${dataset.includedCount} of ${totalSelectedCount} selected employee(s) valid and included in SIF. ${totalExcludedCount} selected employee(s) excluded (see Excluded Records summary below).`,
       14,
       currentY
     );
   } else {
     doc.setTextColor(22, 101, 52); // green
     doc.text(
-      `* Validation Status: All ${dataset.includedCount} record(s) verified against authoritative database records and eligible for SIF export.`,
+      `* Validation Status: All ${dataset.includedCount} selected employee(s) verified against authoritative database records and eligible for SIF export (Total Selected: ${totalSelectedCount}, Excluded: 0).`,
       14,
       currentY
     );
@@ -328,18 +340,36 @@ function generateSifPdf({
     ],
   ];
 
+  const sectionAColumnStyles = {
+    0: { cellWidth: 8, halign: "center" },
+    1: { cellWidth: 17, halign: "center", fontStyle: "bold" },
+    2: { cellWidth: 36, halign: "left" },
+    3: { cellWidth: 28, halign: "left" },
+    4: { cellWidth: 25, halign: "center" },
+    5: { cellWidth: 20, halign: "center", fontStyle: "bold" },
+    6: { cellWidth: 45, halign: "left" },
+    7: { cellWidth: 17, halign: "right" },
+    8: { cellWidth: 17, halign: "right" },
+    9: { cellWidth: 18, halign: "right" },
+    10: { cellWidth: 17, halign: "right" },
+    11: { cellWidth: 21, halign: "right", fontStyle: "bold" },
+  };
+
   autoTable(doc, {
     startY: currentY + 6,
     head: tableHeaders,
     body: employeeRows,
     foot: tableFoot,
     theme: "grid",
+    showHead: "everyPage",
+    rowPageBreak: "avoid",
     styles: {
       fontSize: 7.5,
       cellPadding: 2,
       overflow: "linebreak",
       valign: "middle",
       textColor: [15, 23, 42],
+      minCellHeight: 6,
     },
     headStyles: {
       fillColor: [15, 23, 42],
@@ -347,32 +377,27 @@ function generateSifPdf({
       fontStyle: "bold",
       fontSize: 8,
       halign: "center",
+      valign: "middle",
     },
     footStyles: {
       fillColor: [241, 245, 249],
       textColor: [15, 23, 42],
       fontStyle: "bold",
       fontSize: 8,
+      valign: "middle",
     },
-    columnStyles: {
-      0: { cellWidth: 8, halign: "center" },
-      1: { cellWidth: 18, halign: "center", fontStyle: "bold" },
-      2: { cellWidth: "auto" },
-      3: { cellWidth: "auto" },
-      4: { cellWidth: 26, halign: "center" },
-      5: { cellWidth: 22, halign: "center", fontStyle: "bold" },
-      6: { cellWidth: 42 },
-      7: { cellWidth: 16, halign: "right" },
-      8: { cellWidth: 16, halign: "right" },
-      9: { cellWidth: 16, halign: "right" },
-      10: { cellWidth: 16, halign: "right" },
-      11: { cellWidth: 20, halign: "right", fontStyle: "bold" },
+    columnStyles: sectionAColumnStyles,
+    didParseCell: (data) => {
+      const colStyle = sectionAColumnStyles[data.column.index];
+      if ((data.section === "head" || data.section === "foot") && colStyle?.halign) {
+        data.cell.styles.halign = colStyle.halign;
+      }
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
     },
     tableWidth: 269,
-    margin: { left: 14, right: 14 },
+    margin: { left: 14, right: 14, top: 14, bottom: 16 },
     didDrawPage: (data) => {
       // Page numbering footer
       doc.setFont("helvetica", "normal");
@@ -420,25 +445,30 @@ function generateSifPdf({
       head: skippedHeaders,
       body: skippedBody,
       theme: "grid",
+      showHead: "everyPage",
+      rowPageBreak: "avoid",
       styles: {
         fontSize: 7.5,
         cellPadding: 2,
+        overflow: "linebreak",
+        valign: "middle",
         textColor: [15, 23, 42],
       },
       headStyles: {
         fillColor: [185, 28, 28],
         textColor: [255, 255, 255],
         fontStyle: "bold",
+        valign: "middle",
       },
       columnStyles: {
         0: { cellWidth: 10, halign: "center" },
         1: { cellWidth: 25, halign: "center" },
-        2: { cellWidth: 50 },
+        2: { cellWidth: 50, halign: "left" },
         3: { cellWidth: 40, halign: "center" },
-        4: { cellWidth: "auto" },
+        4: { cellWidth: 144, halign: "left" },
       },
       tableWidth: 269,
-      margin: { left: 14, right: 14 },
+      margin: { left: 14, right: 14, top: 14, bottom: 16 },
     });
   }
 

@@ -363,6 +363,7 @@ function EditLeaveRequestModal({ isOpen, onClose, onSubmit, leaveRequest, allLea
                 label: opt.label || opt.value,
                 _id: opt._id,
             }));
+            setDynamicApprovalManagerOptions(mapped);
             const defaultOpts = [
                 { value: "Kailash", label: "Kailash (kailash@sonashi.ae)" },
                 { value: "Mahesh", label: "Mahesh (mahesh@sonashi.ae)" },

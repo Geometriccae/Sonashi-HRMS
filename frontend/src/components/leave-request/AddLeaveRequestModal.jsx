@@ -40,6 +40,8 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
         company: "Sonashi",
         department: "",
         reportingManager: "",
+        approvalManagers: [],
+        approvalManager: "",
         approvalManagers: ["Kailash", "Mahesh"],
         approvalManager: "Kailash",
         leaveType: "Personal Leave",
@@ -264,6 +266,7 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                 label: opt.label || opt.value,
                 _id: opt._id,
             }));
+            setDynamicApprovalManagerOptions(mapped);
             const defaultOpts = [
                 { value: "Kailash", label: "Kailash (kailash@sonashi.ae)" },
                 { value: "Mahesh", label: "Mahesh (mahesh@sonashi.ae)" },
@@ -513,6 +516,8 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                 company: "Sonashi",
                 department: isAdmin || isHR ? "" : (me ? me.department : ""),
                 reportingManager: isAdmin || isHR ? "" : (me ? me.reportingManager : ""),
+                approvalManagers: [],
+                approvalManager: "",
                 approvalManagers: ["Kailash", "Mahesh"],
                 approvalManager: "Kailash",
                 leaveType: "Personal Leave",

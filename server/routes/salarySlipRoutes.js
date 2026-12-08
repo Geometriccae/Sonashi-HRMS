@@ -168,7 +168,13 @@ router.post('/create', requireStrictAdmin, async (req, res) => {
             if (period) {
                 const monthEndInclusive = new Date(period.end);
                 monthEndInclusive.setHours(23, 59, 59, 999);
-                const emp = await Employee.findOne({ emailId: email }).lean();
+                let emp = await Employee.findOne({ emailId: email }).lean();
+                if (!emp && slipData.employeeId) {
+                    emp = await Employee.findOne({ employeeId: String(slipData.employeeId).trim() }).lean();
+                }
+                if (!emp && slipData.employeeName) {
+                    emp = await Employee.findOne({ employeeName: String(slipData.employeeName).trim() }).lean();
+                }
                 if (emp) {
                     const [attendanceRecords, leaveRequests] = await Promise.all([
                         Attendance.find({

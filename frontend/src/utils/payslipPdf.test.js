@@ -41,6 +41,7 @@ describe("Payslip PDF Single-Page Template & Formatters", () => {
       const slip = {
         employeeId: "IDMO-178",
         employeeName: "MELVIN ABRAHAM THOMAS",
+        totalWorkingDays: 31,
         payableDays: 30,
         presentDays: 28,
         department: "OFFICE STAFF",
@@ -53,6 +54,7 @@ describe("Payslip PDF Single-Page Template & Formatters", () => {
       const fallback = payslipEmployeeFallback(slip);
       expect(fallback.empId).toBe("IDMO-178");
       expect(fallback.employeeName).toBe("MELVIN ABRAHAM THOMAS");
+      expect(fallback.totalWorkingDays).toBe("31");
       expect(fallback.payableDays).toBe("30");
       expect(fallback.presentDays).toBe("28");
       expect(fallback.emailId).toBe("melvin@sonashi.ae");
@@ -88,6 +90,7 @@ describe("Payslip PDF Single-Page Template & Formatters", () => {
       const employeeDetails = {
         empId: "IDMO-178",
         employeeName: "MELVIN ABRAHAM THOMAS",
+        totalWorkingDays: "31",
         payableDays: "30",
         presentDays: "30",
         department: "OFFICE STAFF",

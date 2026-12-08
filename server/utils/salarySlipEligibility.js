@@ -22,6 +22,10 @@ const earlierDay = (a, b) => (!a ? b : !b ? a : a < b ? a : b);
 const FULL_MONTH_LEAVE_REASON =
   'Salary slip cannot be generated because the employee was on approved leave for the entire month.';
 
+const ON_VACATION_EXCLUDED_REASON = 'On Vacation – Excluded from Payroll';
+
+const ON_VACATION_STATUSES = new Set(['On Vacation', 'Vacation Pending']);
+
 function leaveMatchesEmployeeForPayroll(leave, employee) {
   return leaveMatchesEmployee(leave, employee);
 }
@@ -86,18 +90,45 @@ function isSalarySlipEligibleForMonth({
 
   // Step 3 – approved leave covering every day of the employment window
   const coveredDays = new Set();
-  (leaveRequests || []).forEach((leave) => {
-    if (!APPROVED_LEAVE_STATUSES.has(leave?.status)) return;
-    if (!leaveMatchesEmployeeForPayroll(leave, employee)) return;
-    const start = laterDay(window.start, toDayStart(leave.startDate));
-    const end = earlierDay(window.end, toDayStart(leave.endDate));
+  const markSpan = (rawStart, rawEnd) => {
+    const start = laterDay(window.start, toDayStart(rawStart));
+    const end = earlierDay(window.end, toDayStart(rawEnd));
     if (!start || !end || end < start) return;
     const cursor = new Date(start);
     while (cursor <= end) {
       coveredDays.add(dateKey(cursor));
       cursor.setDate(cursor.getDate() + 1);
     }
+  };
+
+  (leaveRequests || []).forEach((leave) => {
+    if (!APPROVED_LEAVE_STATUSES.has(leave?.status)) return;
+    if (!leaveMatchesEmployeeForPayroll(leave, employee)) return;
+    const leaveStart = leave.travellingDate || leave.startDate;
+    const leaveReturn = toDayStart(leave.returnDate || leave.firstWorkingDay);
+    let leaveEnd = toDayStart(leave.endDate);
+    // If an actual return date is recorded within this trip before planned end, trip ended then
+    const startDay = toDayStart(leaveStart);
+    if (leaveReturn && startDay && leaveReturn >= startDay && (!leaveEnd || leaveReturn < leaveEnd)) {
+      leaveEnd = leaveReturn;
+    }
+    markSpan(leaveStart, leaveEnd);
   });
+
+  // Also honor Employee Master approved trip dates when both travel start and leave end exist
+  if (
+    ON_VACATION_STATUSES.has(employee?.vacationStatus) &&
+    employee?.travellingDate &&
+    employee?.leaveEndDate
+  ) {
+    const empStart = toDayStart(employee.travellingDate);
+    let empEnd = toDayStart(employee.leaveEndDate);
+    const empReturn = toDayStart(employee.returnDate || employee.firstWorkingDay);
+    if (empReturn && empStart && empReturn >= empStart && (!empEnd || empReturn < empEnd)) {
+      empEnd = empReturn;
+    }
+    markSpan(empStart, empEnd);
+  }
 
   let totalDays = 0;
   let uncovered = 0;
@@ -126,8 +157,48 @@ function isSalarySlipEligibleForMonth({
   };
 }
 
+/**
+ * Shared eligibility filter used by Salary Slip, SIF, and Salary Report PDF modules.
+ * Separates selected employees into eligible vs full-period On Vacation excluded records.
+ */
+function partitionEmployeesByPayrollEligibility({
+  employees = [],
+  month,
+  year,
+  attendanceRecords = [],
+  leaveRequests = [],
+} = {}) {
+  const eligibleEmployees = [];
+  const excludedEmployees = [];
+
+  (employees || []).forEach((employee) => {
+    const eligibility = isSalarySlipEligibleForMonth({
+      employee,
+      month,
+      year,
+      attendanceRecords,
+      leaveRequests,
+    });
+    if (!eligibility.eligible) {
+      excludedEmployees.push({
+        employee,
+        reason:
+          eligibility.leaveCoverage === 'full_month'
+            ? ON_VACATION_EXCLUDED_REASON
+            : (eligibility.reason || ON_VACATION_EXCLUDED_REASON),
+      });
+    } else {
+      eligibleEmployees.push(employee);
+    }
+  });
+
+  return { eligibleEmployees, excludedEmployees };
+}
+
 module.exports = {
   isSalarySlipEligibleForMonth,
   leaveMatchesEmployeeForPayroll,
+  partitionEmployeesByPayrollEligibility,
   FULL_MONTH_LEAVE_REASON,
+  ON_VACATION_EXCLUDED_REASON,
 };

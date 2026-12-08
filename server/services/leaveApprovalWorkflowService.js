@@ -142,10 +142,12 @@ function resolveConfiguredApprovalManagers(leave) {
         }
     }
 
-    // If less than default managers, fill in defaults
-    for (const def of DEFAULT_APPROVAL_MANAGERS) {
-        if (!seen.has(def.email)) {
-            addMgr(def.name, def.email);
+    // Fallback to both default authorized managers only if none were explicitly selected
+    if (managers.length === 0) {
+        for (const def of DEFAULT_APPROVAL_MANAGERS) {
+            if (!seen.has(def.email)) {
+                addMgr(def.name, def.email);
+            }
         }
     }
 
@@ -339,7 +341,7 @@ function buildEmployeeConfirmationEmail({ leave, status, decidedBy, remarks }) {
 /**
  * Builds HTML email for Admin and HR status notifications.
  */
-function buildAdminHrNotificationEmail({ leave, managerName, action, overallStatus, remarks }) {
+function buildAdminHrNotificationEmail({ leave, managerName, action, overallStatus, remarks, decidedAt }) {
     const employeeName = leave?.employeeName || 'Employee';
     const employeeCode = leave?.employeeId || leave?.linkedEmployeeCode || 'N/A';
     const link = leaveManagementUrl();
@@ -347,23 +349,32 @@ function buildAdminHrNotificationEmail({ leave, managerName, action, overallStat
     const isApproved = overallStatus === 'Approved';
     const isRejected = overallStatus === 'Rejected';
     const bannerColor = isApproved ? '#16a34a' : (isRejected ? '#dc2626' : '#2563eb');
+    const actionDateStr = formatDate(decidedAt || leave?.approvalDecision?.decidedAt || new Date());
+
+    const introHtml = isApproved
+        ? `Dear <strong>HR (Melvin)</strong>,<br/><br/>The leave request for <strong>${escapeHtml(employeeName)}</strong> (Employee ID: <strong>${escapeHtml(employeeCode)}</strong>) has been <strong>Approved</strong> by <strong>${escapeHtml(managerName)}</strong> and is now ready for HR verification and review.`
+        : `Manager <strong>${escapeHtml(managerName)}</strong> has responded to the leave request for <strong>${escapeHtml(employeeName)}</strong> (${escapeHtml(employeeCode)}).`;
 
     const html = `
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 8px; background: #ffffff;">
             <div style="border-bottom: 2px solid ${bannerColor}; padding-bottom: 12px; margin-bottom: 18px;">
-                <h2 style="color: ${bannerColor}; margin: 0 0 4px 0; font-size: 20px;">Leave Approval Update</h2>
+                <h2 style="color: ${bannerColor}; margin: 0 0 4px 0; font-size: 20px;">Leave Approval Update${isApproved ? ' – Ready for HR Review' : ''}</h2>
                 <span style="font-size: 12px; color: #6b7280;">Sonashi HRMS Administration</span>
             </div>
 
             <p style="color: #374151; font-size: 14px; line-height: 1.5; margin-top: 0;">
-                Manager <strong>${escapeHtml(managerName)}</strong> has responded to the leave request for <strong>${escapeHtml(employeeName)}</strong> (${escapeHtml(employeeCode)}).
+                ${introHtml}
             </p>
 
             <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 14px 18px; margin: 16px 0;">
-                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Manager Action:</strong> ${escapeHtml(action)}</p>
-                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Overall Status:</strong> <strong>${escapeHtml(overallStatus)}</strong></p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Employee Name:</strong> ${escapeHtml(employeeName)}</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Employee ID:</strong> ${escapeHtml(employeeCode)}</p>
                 <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Leave Type:</strong> ${escapeHtml(leave?.leaveType || 'Leave')}</p>
-                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Period:</strong> ${formatDate(leave?.startDate)} to ${formatDate(leave?.endDate)} (${leaveDaysLabel(leave)})</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Leave Dates:</strong> ${formatDate(leave?.startDate)} to ${formatDate(leave?.endDate)}</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Total Leave Days:</strong> ${leaveDaysLabel(leave)}</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>${isApproved ? 'Approved By' : 'Responded By'}:</strong> ${escapeHtml(managerName)}</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>${isApproved ? 'Approval Date' : 'Response Date'}:</strong> ${escapeHtml(actionDateStr)}</p>
+                <p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Status:</strong> <strong>${escapeHtml(overallStatus)}</strong></p>
                 ${remarks ? `<p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Remarks:</strong> ${escapeHtml(remarks)}</p>` : ''}
             </div>
 
@@ -375,7 +386,7 @@ function buildAdminHrNotificationEmail({ leave, managerName, action, overallStat
         </div>
     `;
 
-    const subject = `Leave Request ${overallStatus}: ${employeeName} – Response by ${managerName}`;
+    const subject = `Leave Request ${overallStatus}: ${employeeName} (${employeeCode}) – ${isApproved ? 'Approved by ' : 'Response by '}${managerName}`;
     return { subject, html };
 }
 
@@ -397,6 +408,8 @@ async function resolveAdminHrEmails({ UserModel = User } = {}) {
         });
     };
 
+    // Always include HR (Melvin) as default HR notification recipient
+    addEmail('hr@sonashi.ae');
     if (process.env.HR_EMAIL) addEmail(process.env.HR_EMAIL);
     if (process.env.ADMIN_EMAIL) addEmail(process.env.ADMIN_EMAIL);
 

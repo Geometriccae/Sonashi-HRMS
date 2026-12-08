@@ -287,7 +287,7 @@ export const mapLeaveRow = (req, empList, targetStatus) => {
     totalYearsExperience: linked?.totalYearsExperience ?? null,
     experienceYears: computeEmployeeMasterExperienceYears(linked),
     travellingDate: dates.travellingDate,
-    lastWorkingDay: (targetStatus === "Vacation Pending" || targetStatus === "yetToGo" || linked?.vacationStatus === "Vacation Pending") ? null : (linked?.lastWorkingDay || null),
+    lastWorkingDay: linked?.lastWorkingDay || req.lastWorkingDay || null,
     returnDate: (() => {
       const leaveReturn = req.returnDate || req.firstWorkingDay || null;
       if (leaveReturn) return leaveReturn;

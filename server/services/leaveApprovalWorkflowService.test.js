@@ -328,10 +328,53 @@ describe('Leave Approval Workflow Service', () => {
         assert.strictEqual(updated.status, 'Rejected');
         assert.strictEqual(updated.approvalDecision.finalStatus, 'Rejected');
 
-        // Employee received rejection email
+        // Employee received rejection email (and NO approval confirmation email)
         const empMail = transporter.sent.find(m => m.to === 'praveen@sonashi.ae');
         assert.ok(empMail);
         assert.ok(empMail.subject.includes('Leave Request Rejected'));
+        assert.ok(!empMail.subject.includes('Approved'), 'Rejected request must not trigger an approval confirmation email');
+    });
+
+    it('5b. Mahesh approves a different leave request -> default hr@sonashi.ae receives HR notification with full details', async () => {
+        const { leaves, employees, users, LeaveRequestModel, EmployeeModel, UserModel } = createMockDb();
+        const transporter = createMockTransporter();
+        employees.set('emp_3', { _id: 'emp_3', employeeId: 'IDMO-456', emailId: 'sara@sonashi.ae', employeeName: 'Sara Ali' });
+
+        const leave = {
+            _id: 'leave_005b',
+            employeeRecordId: 'emp_3',
+            employeeId: 'IDMO-456',
+            employeeName: 'Sara Ali',
+            leaveType: 'Sick Leave',
+            startDate: new Date('2026-12-15'),
+            endDate: new Date('2026-12-16'),
+            leaveDays: 2,
+            reason: 'Medical checkup',
+            status: 'Pending',
+            managerApprovalResponses: [
+                { managerEmail: 'kailash@sonashi.ae', managerName: 'Kailash', action: 'Pending', actionToken: 'tok_k_5b' },
+                { managerEmail: 'mahesh@sonashi.ae', managerName: 'Mahesh', action: 'Pending', actionToken: 'tok_m_5b' }
+            ]
+        };
+        leaves.set('leave_005b', leave);
+
+        const res = await handleManagerDecision({
+            token: 'tok_m_5b',
+            action: 'approve',
+            remarks: 'Get well soon',
+            options: { LeaveRequestModel, EmployeeModel, UserModel, transporter }
+        });
+
+        assert.strictEqual(res.success, true);
+        assert.strictEqual(res.finalStatus, 'Approved');
+
+        const hrMail = transporter.sent.find(m => m.to === 'hr@sonashi.ae');
+        assert.ok(hrMail, 'Default hr@sonashi.ae must receive HR notification');
+        assert.ok(hrMail.html.includes('Sara Ali'));
+        assert.ok(hrMail.html.includes('IDMO-456'));
+        assert.ok(hrMail.html.includes('Mahesh'));
+        assert.ok(hrMail.html.includes('2 days'));
+        assert.ok(hrMail.html.includes('HR verification and review'));
     });
 
     it('6. 3-Day Auto-Reminders -> sent ONLY to managers who have not responded', async () => {
@@ -400,3 +443,4 @@ describe('Leave Approval Workflow Service', () => {
     });
 
 });
+

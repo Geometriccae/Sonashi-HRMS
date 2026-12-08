@@ -170,12 +170,21 @@ export function drawReportTitle(doc, margin, startY, title, metaLines = []) {
   doc.text(title, pageWidth / 2, y, { align: "center" });
   y += 6;
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(...COLORS.muted);
   metaLines.filter(Boolean).forEach((line) => {
-    doc.text(String(line), pageWidth / 2, y, { align: "center" });
-    y += 4;
+    const text = String(line);
+    if (/^Payroll Month:/i.test(text)) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...COLORS.black);
+      doc.text(text, pageWidth / 2, y, { align: "center" });
+      y += 4.8;
+    } else {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(...COLORS.muted);
+      doc.text(text, pageWidth / 2, y, { align: "center" });
+      y += 4;
+    }
   });
 
   return y + 3;
@@ -247,7 +256,7 @@ export async function buildCorporateTablePdf({
 
   autoTable(doc, {
     startY: y,
-    margin: { left: tableLeft, right: tableRight, top: 14, bottom: 14 },
+    margin: { left: tableLeft, right: tableRight, top: 15, bottom: 15 },
     head,
     body,
     theme: "grid",
@@ -279,8 +288,17 @@ export async function buildCorporateTablePdf({
     showHead: "everyPage",
     rowPageBreak: "avoid",
     didParseCell: (data) => {
-      if (data.section !== "body") return;
-      if (moneyColIndexes.includes(data.column.index)) {
+      const colStyle = columnStyles?.[data.column.index];
+      const isMoney = moneyColIndexes.includes(data.column.index);
+      if (data.section === "head") {
+        if (isMoney) {
+          data.cell.styles.halign = "right";
+        } else if (colStyle?.halign) {
+          data.cell.styles.halign = colStyle.halign;
+        }
+        return;
+      }
+      if (data.section === "body" && isMoney) {
         data.cell.styles.halign = "right";
       }
     },
@@ -404,21 +422,21 @@ export function buildSalaryReportPdfRows(rawRows = []) {
     ];
   });
 
-  // Landscape A4 usable ~277mm (10mm margins) — keep sum ≤ 255 to allow cell padding
+  // Landscape A4 usable 277mm (10mm margins)
   const columnStyles = {
-    0: { cellWidth: 8, halign: "center" },
-    1: { cellWidth: 15, halign: "center" },
-    2: { cellWidth: 32, halign: "left" },
-    3: { cellWidth: 18, halign: "left" },
-    4: { cellWidth: 18, halign: "left" },
-    5: { cellWidth: 15, halign: "right" },
-    6: { cellWidth: 13, halign: "right" },
-    7: { cellWidth: 13, halign: "right" },
-    8: { cellWidth: 13, halign: "right" },
-    9: { cellWidth: 15, halign: "right" },
-    10: { cellWidth: 14, halign: "right" },
-    11: { cellWidth: 16, halign: "right" },
-    12: { cellWidth: 32, halign: "left" },
+    0: { cellWidth: 9, halign: "center" },
+    1: { cellWidth: 16, halign: "center" },
+    2: { cellWidth: 42, halign: "left" },
+    3: { cellWidth: 24, halign: "left" },
+    4: { cellWidth: 26, halign: "left" },
+    5: { cellWidth: 16, halign: "right" },
+    6: { cellWidth: 14, halign: "right" },
+    7: { cellWidth: 14, halign: "right" },
+    8: { cellWidth: 14, halign: "right" },
+    9: { cellWidth: 16, halign: "right" },
+    10: { cellWidth: 15, halign: "right" },
+    11: { cellWidth: 18, halign: "right" },
+    12: { cellWidth: 49, halign: "left" },
   };
 
   const summaryItems = [
@@ -479,19 +497,19 @@ export function buildEmployeeMasterPdfRows(rawRows = []) {
 
   const columnStyles = {
     0: { cellWidth: 8, halign: "center" },
-    1: { cellWidth: 14, halign: "center" },
-    2: { cellWidth: 30, halign: "left" },
-    3: { cellWidth: 18, halign: "left" },
-    4: { cellWidth: 18, halign: "left" },
-    5: { cellWidth: 16, halign: "center" },
+    1: { cellWidth: 16, halign: "center" },
+    2: { cellWidth: 36, halign: "left" },
+    3: { cellWidth: 22, halign: "left" },
+    4: { cellWidth: 26, halign: "left" },
+    5: { cellWidth: 15, halign: "center" },
     6: { cellWidth: 16, halign: "center" },
-    7: { cellWidth: 14, halign: "left" },
-    8: { cellWidth: 18, halign: "left" },
-    9: { cellWidth: 16, halign: "center" },
-    10: { cellWidth: 18, halign: "left" },
-    11: { cellWidth: 16, halign: "center" },
-    12: { cellWidth: 16, halign: "center" },
-    13: { cellWidth: 18, halign: "left" },
+    7: { cellWidth: 17, halign: "left" },
+    8: { cellWidth: 20, halign: "left" },
+    9: { cellWidth: 17, halign: "center" },
+    10: { cellWidth: 23, halign: "left" },
+    11: { cellWidth: 17, halign: "center" },
+    12: { cellWidth: 17, halign: "center" },
+    13: { cellWidth: 26, halign: "left" },
   };
 
   return {
@@ -540,18 +558,18 @@ export function buildDocumentExpiryPdfRows(rawRows = []) {
   ]);
 
   const columnStyles = {
-    0: { cellWidth: 8, halign: "center" },
-    1: { cellWidth: 15, halign: "center" },
-    2: { cellWidth: 32, halign: "left" },
-    3: { cellWidth: 20, halign: "left" },
-    4: { cellWidth: 20, halign: "left" },
-    5: { cellWidth: 18, halign: "center" },
-    6: { cellWidth: 22, halign: "center" },
-    7: { cellWidth: 18, halign: "center" },
-    8: { cellWidth: 20, halign: "center" },
-    9: { cellWidth: 20, halign: "left" },
-    10: { cellWidth: 18, halign: "center" },
-    11: { cellWidth: 22, halign: "center" },
+    0: { cellWidth: 9, halign: "center" },
+    1: { cellWidth: 17, halign: "center" },
+    2: { cellWidth: 40, halign: "left" },
+    3: { cellWidth: 24, halign: "left" },
+    4: { cellWidth: 24, halign: "left" },
+    5: { cellWidth: 19, halign: "center" },
+    6: { cellWidth: 25, halign: "center" },
+    7: { cellWidth: 19, halign: "center" },
+    8: { cellWidth: 24, halign: "center" },
+    9: { cellWidth: 24, halign: "left" },
+    10: { cellWidth: 19, halign: "center" },
+    11: { cellWidth: 25, halign: "center" },
   };
 
   return {
@@ -599,9 +617,7 @@ export function buildGenericReportPdfRows(rawRows = [], usableWidthMm = 277) {
         const n = Number(val);
         if (Number.isFinite(n)) return formatAed(n);
       }
-      const text = String(val);
-      // Soft-cap very long cells so wrapping stays horizontal
-      return text.length > 48 ? `${text.slice(0, 45)}…` : text;
+      return String(val);
     })
   );
 
@@ -612,7 +628,8 @@ export function buildGenericReportPdfRows(rawRows = [], usableWidthMm = 277) {
     let width = base;
     const h = String(rawHeaders[i] || "").toLowerCase();
     if (/name|employee name|remarks|reason|company|iban/.test(h)) width = base * 1.45;
-    else if (/id|status|code|date|sno|s\.no|role|dept/.test(h)) width = base * 0.85;
+    else if (/role|dept|department|designation/.test(h)) width = base * 1.15;
+    else if (/id|status|code|date|sno|s\.no/.test(h)) width = base * 0.85;
     else if (moneyColIndexes.includes(i)) width = base * 0.9;
     columnStyles[i] = {
       cellWidth: Math.max(10, Math.min(42, width)),
