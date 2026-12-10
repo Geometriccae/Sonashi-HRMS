@@ -279,6 +279,7 @@ async function generateSalarySlipsForMonth({ month, year, uploadedBy = null } = 
       status: { $in: ['Approved', 'HOD Approved'] },
       $or: [
         { startDate: { $lte: monthEndInclusive }, endDate: { $gte: cycleRange.previousMonthStart } },
+        { travellingDate: { $lte: monthEndInclusive }, endDate: { $gte: cycleRange.previousMonthStart } },
         { hodApprovedAt: { $gt: cycleRange.previousCutoffEnd, $lte: cycleRange.cutoffEnd } },
         { adminApprovedAt: { $gt: cycleRange.previousCutoffEnd, $lte: cycleRange.cutoffEnd } },
         { _id: { $in: validIds(pendingLeaveIds) } },

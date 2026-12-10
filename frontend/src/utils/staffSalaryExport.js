@@ -144,7 +144,7 @@ export function buildStaffSalarySummaryRows(employees, options = {}) {
  * [header row 1, header row 2, value getter]
  */
 const WPS_COLUMNS = [
-  ["STAFF ID /", "LABOUR CARD", (p) => p.staffId],
+  ["STAFF ID /", "PERSON CODE", (p) => p.staffId],
   ["EMPLOYER", "ID", (p) => p.employerId],
   ["COMPANY", "CODE", (p, e) => p.companyCode || e?.companyCode],
   ["BANK AGENT", "CODE", (p, e) => p.agentCode || e?.salaryDetails?.agentCode || e?.salaryDetails?.bankSortCode || ""],

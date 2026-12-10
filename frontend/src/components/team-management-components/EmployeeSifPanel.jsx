@@ -185,7 +185,7 @@ function EmployeeSifPanel({ employee, canManage = false, showToast }) {
     const labourCard = String(employee.workPermitNo || "").replace(/[\s-]+/g, "");
     const employer = resolveEmployerForEmployee(employee, employers, employerId);
     const missing = [];
-    if (!/^\d{14}$/.test(labourCard)) missing.push("Staff ID / Labour Card No. (Person Code, 14 digits)");
+    if (!/^\d{14}$/.test(labourCard)) missing.push("Staff ID / Person Code (14 digits)");
     if (agent.length !== 9) missing.push("AGENTCODE (9-digit Bank Routing Code)");
     if (!bank) missing.push("Bank account / IBAN");
     if (!/^\d{13}$/.test(employer)) missing.push("Company Code (13-digit Employer ID)");
@@ -431,7 +431,7 @@ function EmployeeSifPanel({ employee, canManage = false, showToast }) {
         <h3 className={styles.title}>SIF (WPS) Import / Export</h3>
         <p className={styles.subtitle}>
           Red Excel columns denote required WPS fields. Export builds one EDR row per employee of the
-          selected EMPLOYERID (Company Code) from that month&apos;s generated salary slip — labour card,
+          selected EMPLOYERID (Company Code) from that month&apos;s generated salary slip — Person Code,
           AGENTCODE, IBAN, days and net salary — then an SCR totals line. EMPID / Emirates ID is not exported.
         </p>
       </div>
@@ -446,7 +446,7 @@ function EmployeeSifPanel({ employee, canManage = false, showToast }) {
                 <span className={styles.value}>{employeePreview.employeeId}</span>
               </div>
               <div>
-                <span className={styles.label}>LABOUR CARD NO.</span>
+                <span className={styles.label}>PERSON CODE</span>
                 <span className={styles.value}>{employeePreview.labourCard}</span>
               </div>
               <div>
@@ -473,7 +473,7 @@ function EmployeeSifPanel({ employee, canManage = false, showToast }) {
             <p className={styles.hint}>
               AGENTCODE (EDR) is the employee bank routing from Salary Details. EMPLOYER BANK (SCR)
               is the company routing ({agentDigits || "600310101"}) used only in the SCR line.
-              Edit AGENTCODE / BANKACCOUNT on Salary Details; labour card is the Person Code.
+              Edit AGENTCODE / BANKACCOUNT on Salary Details; Person Code is used in the EDR.
               {!employeePreview.ready && (
                 <span className={styles.warn}>
                   {" "}

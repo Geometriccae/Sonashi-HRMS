@@ -41,6 +41,7 @@ import {
 } from "../utils/employeeStatusDisplay";
 import { displayEmployeeEmail } from "../utils/employeeEmailDisplay";
 import { findLinkedEmployee, formatVacationStatusLabel, mergeEffectiveVacationStatuses, formatExperienceLabel } from "../utils/yetToGoHelpers";
+import { isEmployeeExcludedByVacation } from "../utils/salaryReportEligibility";
 import { useUrlListView } from "../hooks/usePersistedListPage";
 
 const REPORT_TYPES = [
@@ -151,7 +152,7 @@ const mapEmployeeMasterRow = (e) => {
     "Emirates ID Expiry": formatReportDate(e.emiratesIdExpiryDate),
     "Passport No": pickPassportNo(e),
     "Passport Expiry": formatReportDate(e.passportExpiryDate),
-    "Labour Card Number": pickLabourCardNumber(e),
+    "Person Code": pickLabourCardNumber(e),
     "Labour Card Expiry": formatReportDate(pickLabourCardExpiry(e)),
     "Visa Expiry": formatReportDate(e.visaExpiryDate),
     "Work Permit No": e.workPermitNo || "",
@@ -1029,7 +1030,7 @@ function Reports() {
           "Passport Status": passportStatus,
           "Visa Expiry": e.visaExpiryDate ? new Date(e.visaExpiryDate).toLocaleDateString('en-GB') : "Not set",
           "Visa Status": visaStatus,
-          "Labour Card Number": pickLabourCardNumber(e),
+          "Person Code": pickLabourCardNumber(e),
           "Labour Card Expiry": labourExpiry ? new Date(labourExpiry).toLocaleDateString('en-GB') : "Not set",
           "Labour Card Status": laborStatus
         };
@@ -1039,13 +1040,22 @@ function Reports() {
     if (type === "Salary report") {
       // All / Active → Active only; InActive → InActive only (server + client)
       const statusForApi = employeeStatus === "InActive" ? "InActive" : "Active";
-      let empList = await fetchFullEmployees(statusForApi);
+      const [fetchedEmps, rawLeaves] = await Promise.all([
+        fetchFullEmployees(statusForApi),
+        employeeStatus === "InActive"
+          ? Promise.resolve([])
+          : leaveRequestService.getLeaveRequests().catch(() => []),
+      ]);
+      let empList = fetchedEmps;
+      const leaveRequests = Array.isArray(rawLeaves) ? rawLeaves : (rawLeaves?.data || []);
 
       if (filterEmployee !== "All") empList = empList.filter(e => (e.employeeId || e._id) === filterEmployee);
       if (employeeStatus === "InActive") {
         empList = empList.filter(isInactiveEmployee);
       } else {
-        empList = empList.filter(isActiveEmployee);
+        empList = empList
+          .filter(isActiveEmployee)
+          .filter((e) => !isEmployeeExcludedByVacation(e, { leaveRequests, month: filterMonth, year: filterYear }));
       }
       if (filterDepartment !== "All") empList = empList.filter(e => e.department === filterDepartment);
       if (filterRole !== "All") empList = empList.filter(e => e.role === filterRole);
@@ -1405,12 +1415,21 @@ function Reports() {
     // Excel: Staff Salary report layout (department sections + /30*days + SUM + yearly increments)
     if (activeFormat === "Excel") {
       const statusForApi = employeeStatus === "InActive" ? "InActive" : "Active";
-      let empList = await fetchFullEmployees(statusForApi);
+      const [fetchedEmps, rawLeaves] = await Promise.all([
+        fetchFullEmployees(statusForApi),
+        employeeStatus === "InActive"
+          ? Promise.resolve([])
+          : leaveRequestService.getLeaveRequests().catch(() => []),
+      ]);
+      let empList = fetchedEmps;
+      const leaveRequests = Array.isArray(rawLeaves) ? rawLeaves : (rawLeaves?.data || []);
       if (filterEmployee !== "All") empList = empList.filter(e => (e.employeeId || e._id) === filterEmployee);
       if (employeeStatus === "InActive") {
         empList = empList.filter(isInactiveEmployee);
       } else {
-        empList = empList.filter(isActiveEmployee);
+        empList = empList
+          .filter(isActiveEmployee)
+          .filter((e) => !isEmployeeExcludedByVacation(e, { leaveRequests, month: filterMonth, year: filterYear }));
       }
       if (filterDepartment !== "All") empList = empList.filter(e => e.department === filterDepartment);
       if (filterRole !== "All") empList = empList.filter(e => e.role === filterRole);

@@ -16,6 +16,8 @@ const {
     isSalarySlipEligibleForMonth,
     FULL_MONTH_LEAVE_REASON,
 } = require('../utils/salarySlipEligibility');
+const { applyEffectiveVacationStatuses } = require('../utils/vacationStatusFromDates');
+const { matchSlipsToEmployees } = require('../utils/sifSalaryReportRows');
 const { generateSalarySlipsForMonth, payrollEmailForEmployee } = require('../utils/generateSalarySlips');
 const {
     PAYSLIP_EMPLOYEE_FIELDS,
@@ -318,10 +320,44 @@ router.post('/import', requireStrictAdmin, upload.single('file'), async (req, re
                     uploadedBy: req.user._id
                 };
 
-                // Try to find employee to get department
+                // Try to find employee to get department and check vacation eligibility
                 const employeeRecord = await Employee.findOne({ emailId: slipData.emailId }).lean();
                 if (employeeRecord) {
                     slipData.department = employeeRecord.department || '';
+                    const period = getPayrollPeriod(monthValue, yearValue);
+                    if (period) {
+                        const monthEndInclusive = new Date(period.end);
+                        monthEndInclusive.setHours(23, 59, 59, 999);
+                        const [attendanceRecords, leaveRequests] = await Promise.all([
+                            Attendance.find({
+                                employee: employeeRecord._id,
+                                date: { $gte: period.start, $lte: monthEndInclusive },
+                            }).lean(),
+                            LeaveRequest.find({
+                                status: { $in: ['Approved', 'HOD Approved'] },
+                                $or: [
+                                    { startDate: { $lte: monthEndInclusive }, endDate: { $gte: period.start } },
+                                    { travellingDate: { $lte: monthEndInclusive }, endDate: { $gte: period.start } },
+                                ],
+                            })
+                                .populate('employee', 'employeeId username emailId')
+                                .lean(),
+                        ]);
+                        const eligibility = isSalarySlipEligibleForMonth({
+                            employee: employeeRecord,
+                            month: monthValue,
+                            year: yearValue,
+                            attendanceRecords,
+                            leaveRequests,
+                        });
+                        if (!eligibility.eligible) {
+                            errors.push({
+                                row,
+                                error: `${slipData.employeeName}: ${eligibility.reason || FULL_MONTH_LEAVE_REASON}`,
+                            });
+                            continue;
+                        }
+                    }
                 }
 
                 // Clear any legacy keys that might trigger stale unique indexes
@@ -375,8 +411,91 @@ router.get('/all', async (req, res) => {
                 ? { $in: [yearStr, yearNum] }
                 : yearStr;
         }
-        const slips = await SalarySlip.find(filter).sort({ createdAt: -1 });
-        res.json(slips);
+        const slips = await SalarySlip.find(filter).sort({ createdAt: -1 }).lean();
+        if (!slips.length) return res.json([]);
+
+        const [rawEmployees, approvedLeaves] = await Promise.all([
+            Employee.find({})
+                .select('_id employeeId employeeName emailId employeeStatus vacationStatus doj lastWorkingDay noticePeriodEndDate travellingDate leaveEndDate returnDate firstWorkingDay')
+                .lean(),
+            LeaveRequest.find({ status: { $in: ['Approved', 'HOD Approved'] } })
+                .populate('employee', 'employeeId username emailId')
+                .lean(),
+        ]);
+        const liveEmployees = applyEffectiveVacationStatuses(rawEmployees, approvedLeaves);
+
+        // Group slips by (month, year) so matchSlipsToEmployees resolves each month cleanly
+        const buckets = new Map();
+        slips.forEach((slip) => {
+            const key = `${String(slip.month || '').trim().toLowerCase()}|${String(slip.year || '').trim()}`;
+            if (!buckets.has(key)) buckets.set(key, []);
+            buckets.get(key).push(slip);
+        });
+
+        const matchedBySlipId = new Map();
+        buckets.forEach((monthSlips) => {
+            const byEmp = matchSlipsToEmployees(monthSlips, liveEmployees);
+            byEmp.forEach((matchedSlip, empId) => {
+                const emp = liveEmployees.find((e) => String(e._id) === empId);
+                if (emp && matchedSlip?._id) {
+                    matchedBySlipId.set(String(matchedSlip._id), emp);
+                }
+            });
+        });
+
+        const suspectSlips = [];
+        let minStart = null;
+        let maxEnd = null;
+        const suspectEmpIds = new Set();
+
+        for (const slip of slips) {
+            const emp = matchedBySlipId.get(String(slip._id));
+            if (!emp || !slip.month || !slip.year) continue;
+            const period = getPayrollPeriod(slip.month, slip.year);
+            if (!period) continue;
+            const elig = isSalarySlipEligibleForMonth({
+                employee: emp,
+                month: slip.month,
+                year: slip.year,
+                attendanceRecords: [],
+                leaveRequests: approvedLeaves,
+            });
+            if (!elig.eligible && elig.leaveCoverage === 'full_month') {
+                suspectSlips.push({ slip, emp });
+                suspectEmpIds.add(emp._id);
+                if (!minStart || period.start < minStart) minStart = period.start;
+                const endInclusive = new Date(period.end);
+                endInclusive.setHours(23, 59, 59, 999);
+                if (!maxEnd || endInclusive > maxEnd) maxEnd = endInclusive;
+            }
+        }
+
+        const excludedSlipIds = new Set();
+        if (suspectSlips.length > 0 && minStart && maxEnd) {
+            const attendanceRecords = await Attendance.find({
+                employee: { $in: Array.from(suspectEmpIds) },
+                status: 'Onsite',
+                date: { $gte: minStart, $lte: maxEnd },
+            }).lean();
+
+            for (const { slip, emp } of suspectSlips) {
+                const finalElig = isSalarySlipEligibleForMonth({
+                    employee: emp,
+                    month: slip.month,
+                    year: slip.year,
+                    attendanceRecords,
+                    leaveRequests: approvedLeaves,
+                });
+                if (!finalElig.eligible && finalElig.leaveCoverage === 'full_month') {
+                    excludedSlipIds.add(String(slip._id));
+                }
+            }
+        }
+
+        const filteredSlips = excludedSlipIds.size
+            ? slips.filter((s) => !excludedSlipIds.has(String(s._id)))
+            : slips;
+        res.json(filteredSlips);
     } catch (e) {
         res.status(500).json({ message: e.message });
     }

@@ -25,7 +25,7 @@ function buildSifAudit(rows = []) {
     const duplicateId = duplicateEmployeeIds.get(valueKey(row.employeeId));
     if (duplicateId) issues.push(`Duplicate Employee ID: ${duplicateId.join(", ")}`);
     const duplicateCard = duplicateLabourCards.get(valueKey(row.staffId));
-    if (duplicateCard) issues.push(`Duplicate Labour Card / Person Code: ${duplicateCard.join(", ")}`);
+    if (duplicateCard) issues.push(`Duplicate Person Code: ${duplicateCard.join(", ")}`);
 
     let validationResult = "Pass";
     if (issues.length) {

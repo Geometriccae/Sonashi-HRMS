@@ -1181,7 +1181,7 @@ function TeamManagementSalesLeads() {
                       <div className={styles.row_view6}>
                         <div className={styles.column4}><span className={styles.text9}>Emirates ID</span><span className={styles.text10}>{employee.emiratesId || "Not provided"}</span></div>
                         <div className={styles.column4}><span className={styles.text9}>Passport No</span><span className={styles.text10}>{employee.passportNo || "Not provided"}</span></div>
-                        <div className={styles.column4}><span className={styles.text9}>Labour Card Number</span><span className={styles.text10}>{employee.labourCardNumber || "Not provided"}</span></div>
+                        <div className={styles.column4}><span className={styles.text9}>Person Code</span><span className={styles.text10}>{employee.labourCardNumber || "Not provided"}</span></div>
                         <div className={styles.column5}><span className={styles.text9}>Company Code</span><span className={styles.text10}>{employee.companyCode || "Not provided"}</span></div>
                       </div>
                       <div className={styles.row_view6}>

@@ -115,19 +115,29 @@ function isSalarySlipEligibleForMonth({
     markSpan(leaveStart, leaveEnd);
   });
 
-  // Also honor Employee Master approved trip dates when both travel start and leave end exist
-  if (
-    ON_VACATION_STATUSES.has(employee?.vacationStatus) &&
-    employee?.travellingDate &&
-    employee?.leaveEndDate
-  ) {
-    const empStart = toDayStart(employee.travellingDate);
-    let empEnd = toDayStart(employee.leaveEndDate);
-    const empReturn = toDayStart(employee.returnDate || employee.firstWorkingDay);
-    if (empReturn && empStart && empReturn >= empStart && (!empEnd || empReturn < empEnd)) {
-      empEnd = empReturn;
+  // Also honor Employee Master approved / active vacation trip dates
+  if (ON_VACATION_STATUSES.has(employee?.vacationStatus)) {
+    const isActiveOnVacation = employee?.vacationStatus === 'On Vacation';
+    const empStart = employee?.travellingDate ? toDayStart(employee.travellingDate) : null;
+    let empEnd = employee?.leaveEndDate ? toDayStart(employee.leaveEndDate) : null;
+    const empReturn = toDayStart(employee?.returnDate || employee?.firstWorkingDay);
+
+    if (empStart && empEnd) {
+      if (empReturn && empReturn >= empStart && empReturn < empEnd) {
+        empEnd = empReturn;
+      }
+      markSpan(empStart, empEnd);
+    } else if (isActiveOnVacation && empStart && !empEnd) {
+      // Open-ended active On Vacation (no leaveEndDate recorded yet) covers from travel date until returned
+      const openEnd = empReturn && empReturn >= empStart ? empReturn : window.end;
+      markSpan(empStart, openEnd);
+    } else if (isActiveOnVacation && !empStart && !empEnd) {
+      // Manually marked On Vacation without explicit dates covers the active current window
+      const todayDay = toDayStart(new Date());
+      if (todayDay && todayDay >= window.start && todayDay <= window.end) {
+        markSpan(window.start, empReturn && empReturn >= window.start ? empReturn : window.end);
+      }
     }
-    markSpan(empStart, empEnd);
   }
 
   let totalDays = 0;

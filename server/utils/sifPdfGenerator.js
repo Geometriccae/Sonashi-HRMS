@@ -311,7 +311,7 @@ function generateSifPdf({
       "Emp ID",
       "Employee Name",
       "Dept / Designation",
-      "Labour Card",
+      "Person Code",
       "Agent Code",
       "IBAN / Account",
       "Basic",
