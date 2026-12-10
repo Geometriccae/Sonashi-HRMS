@@ -443,10 +443,10 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`🔌 Socket.io is enabled and listening for connections`);
   initExpiryCron(io);
   initVacationStatusCron(io);
-  // 3-day pending leave reminder cron - runs daily at 09:30 AM
+  // 3-day pending leave reminder cron - runs daily at 09:30 AM (Asia/Dubai)
   cron.schedule('30 9 * * *', () => {
     sendThreeDayPendingReminders().catch(err => console.error('[PendingLeaveReminder Cron] Error:', err));
-  });
+}, { timezone: 'Asia/Dubai' });
 });
 
 module.exports = { app, server, io };

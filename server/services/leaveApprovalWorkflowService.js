@@ -15,11 +15,17 @@
  */
 
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
 const LeaveRequest = require('../models/LeaveRequest');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
-const { getLeaveTransporter } = require('./adminLeaveEmailService');
+const {
+    isValidEmail,
+    getLeaveTransporter,
+    sendMailChecked,
+    getBackendBaseUrl,
+    getFrontendBaseUrl,
+    leaveManagementUrl,
+} = require('../utils/emailTransporter');
 const { notifyLeaveStatusChange } = require('./hrNotificationService');
 const { syncEmployeeVacationStatus } = require('../utils/vacationStatusFromDates');
 const { invalidateListCache, invalidateApprovedLeavesCache } = require('../utils/employeeListCache');
@@ -47,15 +53,6 @@ const DEFAULT_APPROVAL_MANAGERS = [
     { name: 'Mahesh', email: 'mahesh@sonashi.ae' }
 ];
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function isValidEmail(email) {
-    if (!email || typeof email !== 'string') return false;
-    const clean = email.trim().toLowerCase();
-    if (clean.includes('placeholder') || clean.includes('import.hrms')) return false;
-    return EMAIL_RE.test(clean);
-}
-
 const escapeHtml = (value) =>
     String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -76,24 +73,6 @@ const leaveDaysLabel = (leave) => {
     if (!Number.isFinite(n) || n < 0) return 'N/A';
     return `${n} ${n === 1 ? 'day' : 'days'}`;
 };
-
-function getBackendBaseUrl() {
-    const raw = String(process.env.BACKEND_URL || process.env.SERVER_URL || '').trim();
-    if (raw) return raw.replace(/\/+$/, '');
-    const port = process.env.PORT || 5000;
-    return `http://localhost:${port}`;
-}
-
-function getFrontendBaseUrl() {
-    const raw = String(process.env.FRONTEND_URL || process.env.CLIENT_URL || '').trim();
-    if (raw) return raw.replace(/\/+$/, '');
-    return 'http://localhost:3000';
-}
-
-function leaveManagementUrl() {
-    const base = getFrontendBaseUrl();
-    return `${base}/leave-requests`;
-}
 
 /**
  * Normalizes configured approval managers for a leave request.
@@ -213,15 +192,17 @@ function buildManagerApprovalRequestEmail({ leave, manager, approveUrl, rejectUr
             </div>
 
             <div style="margin: 28px 0 20px 0; text-align: center;">
+                ${approveUrl && rejectUrl ? `
                 <a href="${escapeHtml(approveUrl)}" style="background-color: #16a34a; color: #ffffff; padding: 13px 30px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 15px; display: inline-block; margin-right: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
                     &#10003; Approve Leave
                 </a>
                 <a href="${escapeHtml(rejectUrl)}" style="background-color: #dc2626; color: #ffffff; padding: 13px 30px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 15px; display: inline-block; margin-right: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
                     &#10005; Reject Leave
-                </a>
+                </a>` : ''}
+                ${portalUrl ? `
                 <a href="${escapeHtml(portalUrl)}" style="background-color: #f3f4f6; color: #374151; border: 1px solid #d1d5db; padding: 13px 20px; border-radius: 6px; text-decoration: none; font-weight: 500; font-size: 14px; display: inline-block;">
                     View in HRMS
-                </a>
+                </a>` : ''}
             </div>
 
             <div style="margin-top: 32px; padding-top: 14px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #9ca3af; text-align: center;">
@@ -264,15 +245,17 @@ function buildManagerReminderEmail({ leave, manager, daysPending, approveUrl, re
             </div>
 
             <div style="margin: 28px 0 20px 0; text-align: center;">
+                ${approveUrl && rejectUrl ? `
                 <a href="${escapeHtml(approveUrl)}" style="background-color: #16a34a; color: #ffffff; padding: 13px 30px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 15px; display: inline-block; margin-right: 14px;">
                     &#10003; Approve Leave
                 </a>
                 <a href="${escapeHtml(rejectUrl)}" style="background-color: #dc2626; color: #ffffff; padding: 13px 30px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 15px; display: inline-block; margin-right: 14px;">
                     &#10005; Reject Leave
-                </a>
+                </a>` : ''}
+                ${portalUrl ? `
                 <a href="${escapeHtml(portalUrl)}" style="background-color: #f3f4f6; color: #374151; border: 1px solid #d1d5db; padding: 13px 20px; border-radius: 6px; text-decoration: none; font-weight: 500; font-size: 14px; display: inline-block;">
                     View in HRMS
-                </a>
+                </a>` : ''}
             </div>
 
             <div style="margin-top: 32px; padding-top: 14px; border-top: 1px solid #fed7aa; font-size: 11px; color: #9a3412; text-align: center;">
@@ -378,11 +361,12 @@ function buildAdminHrNotificationEmail({ leave, managerName, action, overallStat
                 ${remarks ? `<p style="margin: 4px 0; font-size: 14px; color: #1f2937;"><strong>Remarks:</strong> ${escapeHtml(remarks)}</p>` : ''}
             </div>
 
+            ${link ? `
             <div style="margin-top: 20px;">
                 <a href="${escapeHtml(link)}" style="background-color: #2563eb; color: #ffffff; padding: 10px 20px; border-radius: 6px; text-decoration: none; font-weight: 500; font-size: 14px; display: inline-block;">
                     Open Leave Management
                 </a>
-            </div>
+            </div>` : ''}
         </div>
     `;
 
@@ -408,9 +392,8 @@ async function resolveAdminHrEmails({ UserModel = User } = {}) {
         });
     };
 
-    // Always include HR (Melvin) as default HR notification recipient
-    addEmail('hr@sonashi.ae');
-    if (process.env.HR_EMAIL) addEmail(process.env.HR_EMAIL);
+    // Always include configured HR notification recipient (defaults to hr@sonashi.ae)
+    addEmail(process.env.HR_EMAIL || 'hr@sonashi.ae');
     if (process.env.ADMIN_EMAIL) addEmail(process.env.ADMIN_EMAIL);
 
     try {
@@ -435,9 +418,9 @@ async function initAndSendLeaveApprovalWorkflow(leave, options = {}) {
     if (!leave) return { skipped: 'no_leave' };
 
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
-    const transporter = options.transporter || getLeaveTransporter();
-    const backendBase = options.backendBaseUrl || getBackendBaseUrl();
-    const portalUrl = options.portalUrl || leaveManagementUrl();
+    const transporter = options.transporter !== undefined ? options.transporter : getLeaveTransporter();
+    const backendBase = options.backendBaseUrl !== undefined ? String(options.backendBaseUrl || '').trim().replace(/\/+$/, '') : getBackendBaseUrl();
+    const portalUrl = options.portalUrl !== undefined ? String(options.portalUrl || '').trim() : leaveManagementUrl();
 
     const managers = resolveConfiguredApprovalManagers(leave);
     if (!managers || managers.length === 0) {
@@ -479,17 +462,29 @@ async function initAndSendLeaveApprovalWorkflow(leave, options = {}) {
     }
 
     if (!transporter) {
-        console.warn(`[LeaveWorkflow] No email transporter configured for leave ${leaveId}`);
-        return { sent: [], failed: managers.map(m => m.email), skipped: 'no_transporter', responses };
+        const errMsg = 'SMTP transporter unavailable or missing credentials';
+        console.warn(`[LeaveWorkflow] ${errMsg} for leave ${leaveId}`);
+        if (leaveId && LeaveRequestModel?.findByIdAndUpdate) {
+            try {
+                await LeaveRequestModel.findByIdAndUpdate(leaveId, {
+                    $set: {
+                        'adminLeaveNotifications.submissionEmailSent': false,
+                        'adminLeaveNotifications.lastError': errMsg,
+                    }
+                });
+            } catch (_) {}
+        }
+        return { sent: [], failed: managers.map(m => m.email), errors: [errMsg], skipped: 'no_transporter', responses };
     }
 
     const sender = options.from || `"Sonashi HRMS" <${process.env.EMAIL_USER}>`;
     const sent = [];
     const failed = [];
+    const errors = [];
 
     for (const resp of responses) {
-        const approveUrl = `${backendBase}/api/leave-requests/decision?token=${resp.actionToken}&action=approve`;
-        const rejectUrl = `${backendBase}/api/leave-requests/decision?token=${resp.actionToken}&action=reject`;
+        const approveUrl = backendBase ? `${backendBase}/api/leave-requests/decision?token=${resp.actionToken}&action=approve` : '';
+        const rejectUrl = backendBase ? `${backendBase}/api/leave-requests/decision?token=${resp.actionToken}&action=reject` : '';
 
         const { subject, html } = buildManagerApprovalRequestEmail({
             leave,
@@ -499,34 +494,37 @@ async function initAndSendLeaveApprovalWorkflow(leave, options = {}) {
             portalUrl
         });
 
-        try {
-            await transporter.sendMail({
-                from: sender,
-                to: resp.managerEmail,
-                subject,
-                html
-            });
+        const mailRes = await sendMailChecked(transporter, {
+            from: sender,
+            to: resp.managerEmail,
+            subject,
+            html
+        });
+        if (mailRes.ok) {
             sent.push(resp.managerEmail);
             console.log(`[LeaveWorkflow] Approval email dispatched to ${resp.managerEmail} for leave ${leaveId}`);
-        } catch (err) {
-            console.error(`[LeaveWorkflow] Email dispatch failed to ${resp.managerEmail}:`, err?.message || err);
+        } else {
+            console.error(`[LeaveWorkflow] Email dispatch failed to ${resp.managerEmail}:`, mailRes.error);
             failed.push(resp.managerEmail);
+            errors.push(`${resp.managerEmail}: ${mailRes.error}`);
         }
     }
 
     if (leaveId && LeaveRequestModel?.findByIdAndUpdate) {
         try {
-            await LeaveRequestModel.findByIdAndUpdate(leaveId, {
-                $set: {
-                    'adminLeaveNotifications.submissionEmailSent': sent.length > 0,
-                    'adminLeaveNotifications.submissionEmailSentAt': new Date(),
-                    'adminLeaveNotifications.submissionEmailRecipient': sent.join(', ')
-                }
-            });
+            const updateDoc = {
+                'adminLeaveNotifications.submissionEmailSent': sent.length > 0,
+                'adminLeaveNotifications.lastError': failed.length > 0 ? errors.join('; ') : '',
+            };
+            if (sent.length > 0) {
+                updateDoc['adminLeaveNotifications.submissionEmailSentAt'] = new Date();
+                updateDoc['adminLeaveNotifications.submissionEmailRecipient'] = sent.join(', ');
+            }
+            await LeaveRequestModel.findByIdAndUpdate(leaveId, { $set: updateDoc });
         } catch (_) {}
     }
 
-    return { sent, failed, responses };
+    return { sent, failed, errors, responses };
 }
 
 /**
@@ -780,11 +778,16 @@ async function handleManagerDecision({
 
     // 6. Notifications: Employee Confirmation & Admin/HR Alerts
     const sender = options.from || `"Sonashi HRMS" <${process.env.EMAIL_USER}>`;
+    const emailErrors = [];
+    const emailSent = [];
+    const emailFailed = [];
 
     // (A) Employee confirmation email if finalized
-    if (isFinalDecision && transporter) {
-        try {
-            await sendEmployeeDecisionEmail(updatedLeave, {
+    if (isFinalDecision) {
+        if (!transporter) {
+            emailErrors.push('Employee confirmation skipped: SMTP transporter unavailable or missing credentials');
+        } else {
+            const empRes = await sendEmployeeDecisionEmail(updatedLeave, {
                 status: overallStatus,
                 decidedBy: currentMgr.managerName,
                 remarks: currentMgr.remarks,
@@ -794,27 +797,39 @@ async function handleManagerDecision({
                 UserModel,
                 LeaveRequestModel
             });
-        } catch (err) {
-            console.error('[LeaveWorkflow] Error sending employee confirmation:', err?.message || err);
+            if (empRes?.sent?.length) emailSent.push(...empRes.sent);
+            if (empRes?.failed?.length) emailFailed.push(...empRes.failed);
+            if (empRes?.error) emailErrors.push(empRes.error);
         }
     }
 
     // (B) Admin / HR Notifications
-    if (transporter) {
+    if (!transporter) {
+        emailErrors.push('Admin/HR notification skipped: SMTP transporter unavailable or missing credentials');
+    } else {
+        const hrRes = await sendAdminHrNotification({
+            leave: updatedLeave,
+            managerName: currentMgr.managerName,
+            action: decisionAction,
+            overallStatus,
+            remarks: currentMgr.remarks,
+            transporter,
+            sender,
+            UserModel
+        });
+        if (hrRes?.sent?.length) emailSent.push(...hrRes.sent);
+        if (hrRes?.failed?.length) emailFailed.push(...hrRes.failed);
+        if (hrRes?.errors?.length) emailErrors.push(...hrRes.errors);
+    }
+
+    if (LeaveRequestModel?.findByIdAndUpdate) {
         try {
-            await sendAdminHrNotification({
-                leave: updatedLeave,
-                managerName: currentMgr.managerName,
-                action: decisionAction,
-                overallStatus,
-                remarks: currentMgr.remarks,
-                transporter,
-                sender,
-                UserModel
+            await LeaveRequestModel.findByIdAndUpdate(updatedLeave._id, {
+                $set: {
+                    'adminLeaveNotifications.lastError': emailErrors.length > 0 ? emailErrors.join('; ') : '',
+                }
             });
-        } catch (err) {
-            console.error('[LeaveWorkflow] Error sending Admin/HR email:', err?.message || err);
-        }
+        } catch (_) {}
     }
 
     // (C) Socket.io in-app notification dropdown update
@@ -834,6 +849,11 @@ async function handleManagerDecision({
         managerEmail: currentMgr.managerEmail,
         action: decisionAction,
         leave: updatedLeave,
+        emailStatus: {
+            sent: emailSent,
+            failed: emailFailed,
+            errors: emailErrors,
+        },
         message: overallStatus === 'Approved'
             ? `Leave request approved successfully by ${currentMgr.managerName}.`
             : (overallStatus === 'Rejected'
@@ -846,6 +866,11 @@ async function handleManagerDecision({
  * Sends confirmation email to the employee upon final Approval or Rejection.
  */
 async function sendEmployeeDecisionEmail(leave, { status, decidedBy, remarks, transporter, sender, EmployeeModel = Employee, UserModel = User, LeaveRequestModel = LeaveRequest }) {
+    if (status === 'Approved' && leave?.employeeApprovalEmailSent) {
+        console.log(`[LeaveWorkflow] Employee approval confirmation already sent for ${leave._id}. Skipping duplicate.`);
+        return { sent: [], failed: [], skipped: 'already_sent' };
+    }
+
     let employeeEmail = null;
     let employeeName = leave.employeeName || 'Employee';
 
@@ -879,18 +904,24 @@ async function sendEmployeeDecisionEmail(leave, { status, decidedBy, remarks, tr
     }
 
     if (!employeeEmail) {
-        console.warn(`[LeaveWorkflow] No email found for employee ${employeeName} (${leave._id})`);
-        return;
+        const msg = `No valid email found for employee ${employeeName} (${leave._id})`;
+        console.warn(`[LeaveWorkflow] ${msg}`);
+        return { sent: [], failed: [], skipped: 'no_employee_email', error: msg };
     }
 
     const { subject, html } = buildEmployeeConfirmationEmail({ leave, status, decidedBy, remarks });
 
-    await transporter.sendMail({
+    const mailRes = await sendMailChecked(transporter, {
         from: sender,
         to: employeeEmail,
         subject,
         html
     });
+
+    if (!mailRes.ok) {
+        console.error(`[LeaveWorkflow] Employee ${status} confirmation failed for ${employeeEmail}:`, mailRes.error);
+        return { sent: [], failed: [employeeEmail], error: mailRes.error };
+    }
 
     console.log(`[LeaveWorkflow] ${status} confirmation email sent to employee ${employeeEmail}`);
 
@@ -902,16 +933,21 @@ async function sendEmployeeDecisionEmail(leave, { status, decidedBy, remarks, tr
                     employeeApprovalEmailSentAt: new Date()
                 }
             });
+            leave.employeeApprovalEmailSent = true;
         } catch (_) {}
     }
+    return { sent: [employeeEmail], failed: [] };
 }
 
 /**
  * Sends notification email to Admin and HR users when a manager responds.
  */
-async function sendAdminHrNotification({ leave, managerName, action, overallStatus, remarks, transporter, sender, UserModel = User }) {
+async function sendAdminHrNotification({ leave, managerName, action, overallStatus, remarks, transporter, sender, UserModel = User, LeaveRequestModel = LeaveRequest }) {
     const recipients = await resolveAdminHrEmails({ UserModel });
-    if (recipients.length === 0) return;
+    if (recipients.length === 0) return { sent: [], failed: [], errors: ['No Admin/HR recipients configured'] };
+    if (!transporter) {
+        return { sent: [], failed: recipients, errors: ['SMTP transporter unavailable or missing credentials'] };
+    }
 
     const { subject, html } = buildAdminHrNotificationEmail({
         leave,
@@ -921,33 +957,51 @@ async function sendAdminHrNotification({ leave, managerName, action, overallStat
         remarks
     });
 
+    const sent = [];
+    const failed = [];
+    const errors = [];
+
     for (const to of recipients) {
-        try {
-            await transporter.sendMail({
-                from: sender,
-                to,
-                subject,
-                html
-            });
+        const mailRes = await sendMailChecked(transporter, {
+            from: sender,
+            to,
+            subject,
+            html
+        });
+        if (mailRes.ok) {
             console.log(`[LeaveWorkflow] Admin/HR notification email sent to ${to}`);
-        } catch (err) {
-            console.error(`[LeaveWorkflow] Failed to send Admin/HR email to ${to}:`, err?.message || err);
+            sent.push(to);
+        } else {
+            console.error(`[LeaveWorkflow] Failed to send Admin/HR email to ${to}:`, mailRes.error);
+            failed.push(to);
+            errors.push(`${to}: ${mailRes.error}`);
         }
     }
+
+    if (failed.length > 0 && leave?._id && LeaveRequestModel?.findByIdAndUpdate) {
+        try {
+            await LeaveRequestModel.findByIdAndUpdate(leave._id, {
+                $set: { 'adminLeaveNotifications.lastError': errors.join('; ') }
+            });
+        } catch (_) {}
+    }
+
+    return { sent, failed, errors };
 }
 
 /**
  * Sends automated 3-day reminders ONLY to managers who have not responded.
- * Stops reminders once request is approved or rejected.
+ * Stops reminders once request is approved or rejected and prevents repeated notifications
+ * to already-notified recipients.
  */
 async function sendThreeDayPendingReminders(options = {}) {
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
-    const transporter = options.transporter || getLeaveTransporter();
-    const backendBase = options.backendBaseUrl || getBackendBaseUrl();
-    const portalUrl = options.portalUrl || leaveManagementUrl();
+    const transporter = options.transporter !== undefined ? options.transporter : getLeaveTransporter();
+    const backendBase = options.backendBaseUrl !== undefined ? String(options.backendBaseUrl || '').trim().replace(/\/+$/, '') : getBackendBaseUrl();
+    const portalUrl = options.portalUrl !== undefined ? String(options.portalUrl || '').trim() : leaveManagementUrl();
     const sender = options.from || `"Sonashi HRMS" <${process.env.EMAIL_USER}>`;
 
-    const now = new Date();
+    const now = options.now ? new Date(options.now) : new Date();
     const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
     try {
@@ -955,13 +1009,15 @@ async function sendThreeDayPendingReminders(options = {}) {
         const results = [];
 
         for (const leave of (pendingLeaves || [])) {
+            if (leave.status !== 'Pending') continue;
+
             const appliedDate = leave.appliedOn ? new Date(leave.appliedOn) : (leave.createdAt ? new Date(leave.createdAt) : null);
             if (!appliedDate || isNaN(appliedDate.getTime())) continue;
 
             const daysPending = Math.floor((now.getTime() - appliedDate.getTime()) / MS_PER_DAY);
             if (daysPending < 3) continue;
 
-            // Throttle: avoid sending more than once every 24 hours
+            // Throttle: avoid sending more than once every 20 hours
             if (leave.lastApprovalReminderAt) {
                 const msSinceLast = now.getTime() - new Date(leave.lastApprovalReminderAt).getTime();
                 if (msSinceLast < 20 * 60 * 60 * 1000) continue;
@@ -971,18 +1027,45 @@ async function sendThreeDayPendingReminders(options = {}) {
             const pendingManagers = (leave.managerApprovalResponses || []).filter(r => r.action === 'Pending');
             if (pendingManagers.length === 0) continue;
 
-            const sent = [];
-            for (const resp of pendingManagers) {
-                if (!transporter) continue;
+            // Deduplicate: skip recipients already notified for this same daysGap
+            const historyEntries = Array.isArray(leave.approvalReminderHistory) ? leave.approvalReminderHistory : [];
+            const alreadyNotifiedForDay = new Set();
+            historyEntries
+                .filter((h) => Number(h?.daysGap) === daysPending)
+                .forEach((h) => {
+                    (h.recipients || []).forEach((email) => alreadyNotifiedForDay.add(String(email).trim().toLowerCase()));
+                });
 
+            const managersToNotify = pendingManagers.filter(
+                (resp) => !alreadyNotifiedForDay.has(String(resp.managerEmail || '').trim().toLowerCase())
+            );
+            if (managersToNotify.length === 0) continue;
+
+            if (!transporter) {
+                const errMsg = 'SMTP transporter unavailable or missing credentials';
+                if (LeaveRequestModel?.findByIdAndUpdate) {
+                    try {
+                        await LeaveRequestModel.findByIdAndUpdate(leave._id, {
+                            $set: { 'adminLeaveNotifications.lastError': errMsg }
+                        });
+                    } catch (_) {}
+                }
+                results.push({ leaveId: leave._id, sent: [], failed: managersToNotify.map(m => m.managerEmail), error: errMsg, daysPending });
+                continue;
+            }
+
+            const sent = [];
+            const failed = [];
+            const errors = [];
+            for (const resp of managersToNotify) {
                 let token = resp.actionToken;
                 if (!token) {
                     token = crypto.randomBytes(24).toString('hex');
                     resp.actionToken = token;
                 }
 
-                const approveUrl = `${backendBase}/api/leave-requests/decision?token=${token}&action=approve`;
-                const rejectUrl = `${backendBase}/api/leave-requests/decision?token=${token}&action=reject`;
+                const approveUrl = backendBase ? `${backendBase}/api/leave-requests/decision?token=${token}&action=approve` : '';
+                const rejectUrl = backendBase ? `${backendBase}/api/leave-requests/decision?token=${token}&action=reject` : '';
 
                 const { subject, html } = buildManagerReminderEmail({
                     leave,
@@ -993,25 +1076,28 @@ async function sendThreeDayPendingReminders(options = {}) {
                     portalUrl
                 });
 
-                try {
-                    await transporter.sendMail({
-                        from: sender,
-                        to: resp.managerEmail,
-                        subject,
-                        html
-                    });
+                const mailRes = await sendMailChecked(transporter, {
+                    from: sender,
+                    to: resp.managerEmail,
+                    subject,
+                    html
+                });
+                if (mailRes.ok) {
                     sent.push(resp.managerEmail);
                     console.log(`[LeaveWorkflow] 3-day reminder sent to ${resp.managerEmail} for leave ${leave._id}`);
-                } catch (err) {
-                    console.error(`[LeaveWorkflow] Reminder failed for ${resp.managerEmail}:`, err?.message || err);
+                } else {
+                    failed.push(resp.managerEmail);
+                    errors.push(`${resp.managerEmail}: ${mailRes.error}`);
+                    console.error(`[LeaveWorkflow] Reminder failed for ${resp.managerEmail}:`, mailRes.error);
                 }
             }
 
-            if (sent.length > 0) {
+            if (sent.length > 0 && LeaveRequestModel?.findByIdAndUpdate) {
                 await LeaveRequestModel.findByIdAndUpdate(leave._id, {
                     $set: {
                         lastApprovalReminderAt: now,
-                        managerApprovalResponses: leave.managerApprovalResponses
+                        managerApprovalResponses: leave.managerApprovalResponses,
+                        'adminLeaveNotifications.lastError': failed.length > 0 ? errors.join('; ') : '',
                     },
                     $push: {
                         approvalReminderHistory: {
@@ -1021,7 +1107,12 @@ async function sendThreeDayPendingReminders(options = {}) {
                         }
                     }
                 });
-                results.push({ leaveId: leave._id, sent, daysPending });
+                results.push({ leaveId: leave._id, sent, failed, errors, daysPending });
+            } else if (failed.length > 0 && LeaveRequestModel?.findByIdAndUpdate) {
+                await LeaveRequestModel.findByIdAndUpdate(leave._id, {
+                    $set: { 'adminLeaveNotifications.lastError': errors.join('; ') }
+                });
+                results.push({ leaveId: leave._id, sent: [], failed, errors, daysPending });
             }
         }
 
@@ -1132,9 +1223,10 @@ function renderDecisionHtmlPage({ title, heading, status, message, leave, manage
                 <p><strong>Current Status:</strong> <span style="font-weight: bold; color: ${bannerColor};">${escapeHtml(leave.status || status)}</span></p>
             </div>
             ` : ''}
+            ${portalUrl ? `
             <div style="text-align: center; margin-top: 24px;">
                 <a href="${escapeHtml(portalUrl)}" class="btn">Open Sonashi HRMS</a>
-            </div>
+            </div>` : ''}
             <div class="footer">
                 Sonashi HRMS Leave Management System &copy; ${new Date().getFullYear()}
             </div>

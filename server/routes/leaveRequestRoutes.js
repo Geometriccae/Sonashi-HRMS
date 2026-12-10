@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const nodemailer = require('nodemailer');
 const LeaveRequest = require('../models/LeaveRequest');
 const User = require('../models/User');
 const Employee = require('../models/Employee');
@@ -12,16 +11,15 @@ const {
     getPendingLeaveRecipients,
 } = require('../services/pendingLeaveEmailService');
 const {
-    sendAdminLeaveSubmittedEmail,
-    sendAdminLeaveApprovedEmail,
-    sendAdminLeaveRejectedEmail,
-    sendApprovalManagerRequestEmail,
-    sendLeaveApprovalConfirmationToEmployee,
-} = require('../services/adminLeaveEmailService');
+getLeaveTransporter,
+    sendMailChecked,
+} = require('../utils/emailTransporter');
 const {
-    initAndSendLeaveApprovalWorkflow,
+    dispatchPendingLeaveSubmissionEmails,
+    dispatchLeaveUpdateEmails,
+} = require('../services/leaveEmailCoordinator');
+const {
     handleManagerDecision,
-    sendAdminHrNotification,
     sendThreeDayPendingReminders,
     renderDecisionHtmlPage,
 } = require('../services/leaveApprovalWorkflowService');
@@ -386,119 +384,42 @@ async function syncEmployeeVacationStatus(leaveRequest) {
     }
 }
 
-function getLeaveTransporter() {
-    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-        console.warn('[Leave] EMAIL_USER or EMAIL_PASS not set in .env – cannot send leave emails');
-        return null;
-    }
-    return nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 587,
-        secure: false,
-        auth: {
-            user: process.env.EMAIL_USER,
-            pass: process.env.EMAIL_PASS,
-        },
-        tls: { rejectUnauthorized: false },
-    });
-}
-
-/** Flow: Employee submits leave → email to HOD and HR Admin (both receive). All emails FROM EMAIL_USER. */
-async function sendLeaveRequestToHodAndAdmin(leaveRequest) {
-    const transporter = getLeaveTransporter();
-    if (!transporter) return;
-    try {
-        const [hodUsers, adminUsers] = await Promise.all([
-            User.find({ role: 'hod' }, 'emailId username').lean(),
-            User.find({ role: 'admin' }, 'emailId username').lean(),
-        ]);
-        const toHod = hodUsers.map(u => (u.emailId && String(u.emailId).trim()) || null).filter(Boolean);
-        const toAdmin = adminUsers.map(u => (u.emailId && String(u.emailId).trim()) || null).filter(Boolean);
-        if (toHod.length === 0 && toAdmin.length === 0) {
-            console.warn('[Leave] No HOD or Admin with emailId. Set emailId for users with role "hod" and "admin".');
-            return;
-        }
-        if (toAdmin.length === 0) {
-            console.warn('[Leave] No Admin user with emailId. Add emailId for the user with role "admin" in User collection.');
-        }
-        // Pending-leave approvers already receive their own approval email for this request.
-        const pendingApprovers = leaveRequest.status === 'Pending'
-            ? new Set(getPendingLeaveRecipients())
-            : new Set();
-        const toList = [...new Set([...toHod, ...toAdmin])]
-            .filter((to) => !pendingApprovers.has(String(to).toLowerCase()));
-        if (toList.length === 0) return;
-        console.log('[Leave] Sending new leave request – HOD:', toHod.length, 'recipient(s), Admin:', toAdmin.length, 'recipient(s). To:', toList.join(', '));
-        const startStr = leaveRequest.startDate ? new Date(leaveRequest.startDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-        const endStr = leaveRequest.endDate ? new Date(leaveRequest.endDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-        const subject = `Leave Request from ${leaveRequest.employeeName || 'Employee'}`;
-        const html = `
-            <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 600px;">
-                <h2 style="color: #1a73e8;">New Leave Request</h2>
-                <p><strong>Employee:</strong> ${leaveRequest.employeeName || 'N/A'}</p>
-                <p><strong>Company:</strong> ${leaveRequest.company || 'N/A'}</p>
-                <p><strong>Leave Type:</strong> ${leaveRequest.leaveType || 'N/A'}</p>
-                <p><strong>Start Date:</strong> ${startStr}</p>
-                <p><strong>End Date:</strong> ${endStr}</p>
-                <p><strong>Reason:</strong> ${leaveRequest.reason || 'N/A'}</p>
-                <p><strong>Applied On:</strong> ${leaveRequest.appliedOn ? new Date(leaveRequest.appliedOn).toLocaleString('en-IN') : 'N/A'}</p>
-                <p style="margin-top: 20px; color: #555;">Please review and approve or reject in the leave request portal.</p>
-            </div>
-        `;
-        for (const to of toList) {
-            try {
-                await transporter.sendMail({
-                    from: `"Auxin Leave" <${process.env.EMAIL_USER}>`,
-                    to,
-                    subject,
-                    html,
-                });
-                console.log('[Leave] Sent new leave request to HOD/Admin:', to);
-            } catch (e) {
-                console.error('[Leave] Failed to send to HOD/Admin', to, e.message);
+    /** Flow: When HOD approves or rejects → email to employee. All emails FROM EMAIL_USER. */
+    async function sendLeaveStatusToEmployee(leaveRequest, newStatus, customTransporter = null) {
+        const transporter = customTransporter !== null ? customTransporter : getLeaveTransporter();
+        if (!transporter) return { skipped: 'no_transporter' };
+        try {
+            let employeeEmail = null;
+            const emp = leaveRequest.employee;
+            if (emp && typeof emp === 'object' && emp.emailId) {
+                employeeEmail = String(emp.emailId).trim() || null;
             }
-        }
-    } catch (err) {
-        console.error('[Leave] Failed to email HOD/Admin:', err);
-    }
-}
-
-/** Flow: When HOD or Admin approve/reject → email to employee. All emails FROM EMAIL_USER. */
-async function sendLeaveStatusToEmployee(leaveRequest, newStatus) {
-    const transporter = getLeaveTransporter();
-    if (!transporter) return;
-    try {
-        let employeeEmail = null;
-        const emp = leaveRequest.employee;
-        if (emp && typeof emp === 'object' && emp.emailId) {
-            employeeEmail = String(emp.emailId).trim() || null;
-        }
-        if (!employeeEmail && leaveRequest.employee) {
-            const user = await User.findById(leaveRequest.employee).select('emailId').lean();
-            employeeEmail = (user && user.emailId && String(user.emailId).trim()) || null;
-        }
-        if (!employeeEmail) {
-            console.warn('[Leave] No employee email for leave request', leaveRequest._id);
-            return;
-        }
-        const startStr = leaveRequest.startDate ? new Date(leaveRequest.startDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-        const endStr = leaveRequest.endDate ? new Date(leaveRequest.endDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
-        let statusLabel;
-        let messageLine;
-        if (newStatus === 'HOD Approved') {
-            statusLabel = 'Approved by HOD';
-            messageLine = 'Your leave request has been <strong>approved by HOD</strong> and is pending admin approval.';
-        } else if (newStatus === 'Approved') {
-            statusLabel = 'Approved';
-            messageLine = 'Your leave request has been <strong>approved</strong>.';
-        } else if (newStatus === 'Rejected') {
-            statusLabel = 'Rejected';
-            messageLine = 'Your leave request has been <strong>rejected</strong>.';
-        } else {
-            statusLabel = newStatus;
-            messageLine = `Your leave request status: <strong>${newStatus}</strong>.`;
-        }
-        const html = `
+            if (!employeeEmail && leaveRequest.employee) {
+                const user = await User.findById(leaveRequest.employee).select('emailId').lean();
+                employeeEmail = (user && user.emailId && String(user.emailId).trim()) || null;
+            }
+            if (!employeeEmail) {
+                console.warn('[Leave] No employee email for leave request', leaveRequest._id);
+                return;
+            }
+            const startStr = leaveRequest.startDate ? new Date(leaveRequest.startDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+            const endStr = leaveRequest.endDate ? new Date(leaveRequest.endDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+            let statusLabel;
+            let messageLine;
+            if (newStatus === 'HOD Approved') {
+                statusLabel = 'Approved by HOD';
+                messageLine = 'Your leave request has been <strong>approved by HOD</strong> and is pending admin approval.';
+            } else if (newStatus === 'Approved') {
+                statusLabel = 'Approved';
+                messageLine = 'Your leave request has been <strong>approved</strong>.';
+            } else if (newStatus === 'Rejected') {
+                statusLabel = 'Rejected';
+                messageLine = 'Your leave request has been <strong>rejected</strong>.';
+            } else {
+                statusLabel = newStatus;
+                messageLine = `Your leave request status: <strong>${newStatus}</strong>.`;
+            }
+            const html = `
             <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 600px;">
                 <h2 style="color: #1a73e8;">Leave Request – ${statusLabel}</h2>
                 <p>${messageLine}</p>
@@ -508,612 +429,610 @@ async function sendLeaveStatusToEmployee(leaveRequest, newStatus) {
                 <p style="margin-top: 20px; color: #555;">Thank you.</p>
             </div>
         `;
-        await transporter.sendMail({
-            from: `"Auxin Leave" <${process.env.EMAIL_USER}>`,
-            to: employeeEmail,
-            subject: `Leave Request – ${statusLabel}`,
-            html,
-        });
-        console.log('[Leave] Sent status to employee:', employeeEmail);
-    } catch (err) {
-        console.error('[Leave] Failed to email employee:', err.message || err);
-    }
-}
-
-/** Check if any day in [startDate, endDate] (inclusive) is a government holiday. */
-function hasHolidayInRange(startDate, endDate) {
-    const start = parseLocalDate(startDate);
-    const end = parseLocalDate(endDate);
-    if (!start || !end || start > end) return false;
-    const current = new Date(start);
-    while (current <= end) {
-        if (isPublicHoliday(current)) return true;
-        current.setDate(current.getDate() + 1);
-    }
-    return false;
-}
-
-function parseLocalDate(dateStr) {
-    if (!dateStr) return null;
-    const s = String(dateStr).trim();
-    const match = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (match) {
-        const y = parseInt(match[1], 10), m = parseInt(match[2], 10) - 1, d = parseInt(match[3], 10);
-        const date = new Date(y, m, d);
-        return isNaN(date.getTime()) ? null : date;
-    }
-    const d = new Date(dateStr);
-    return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
-// Get all leave requests
-router.get('/', authMiddleware, async (req, res) => {
-    try {
-        const { status } = req.query;
-        // Accept Employee._id, User._id, or HR code — never match by name alone for ownership
-        const employeeKey = String(
-            req.query.employeeRecordId || req.query.employeeId || ''
-        ).trim();
-        const view = String(req.query.view || '').toLowerCase();
-        const isLite = view === 'lite' || view === 'vacation';
-        const page = parseInt(req.query.page, 10);
-        const limit = parseInt(req.query.limit, 10);
-        const paginate = !isLite && !isNaN(page) && page > 0 && !isNaN(limit) && limit > 0;
-        const search = String(req.query.search || '').trim();
-        const department = String(req.query.department || '').trim();
-        const reportingManager = String(req.query.reportingManager || req.query.manager || '').trim();
-        const year = String(req.query.year || '').trim();
-        const month = String(req.query.month || '').trim();
-        const startDate = String(req.query.startDate || '').trim();
-        const endDate = String(req.query.endDate || '').trim();
-        const leaveType = String(req.query.leaveType || '').trim();
-        let filter = {};
-
-        if (req.user.role === 'hod') {
-            if (status && status !== 'All') {
-                if (status === 'History') {
-                    filter.status = { $in: ['Approved', 'Rejected', 'Cancelled'] };
-                } else {
-                    filter.status = status;
-                }
-            } else {
-                filter.status = { $in: ['Pending', 'HOD Approved', 'Approved', 'Rejected', 'Cancelled'] };
+                const mailRes = await sendMailChecked(transporter, {
+                    from: `"Auxin Leave" <${process.env.EMAIL_USER}>`,
+                    to: employeeEmail,
+                    subject: `Leave Request – ${statusLabel}`,
+                    html,
+                });
+                if(!mailRes.ok) {
+                console.error('[Leave] Failed to email employee:', mailRes.error);
+                return { failed: [employeeEmail], error: mailRes.error };
             }
-        } else if (
-            req.user.role === 'admin' ||
-            req.user.role === 'hr' ||
-            req.user.role === 'viewer' ||
-            req.user.role === 'authorize_user'
-        ) {
-            const visibleStatuses = ['Pending', 'HOD Approved', 'Approved', 'Rejected', 'Cancelled'];
-
-            if (status && status !== 'All') {
-                if (status === 'History') {
-                    filter.status = { $in: ['Approved', 'Rejected', 'Cancelled'] };
-                } else if (visibleStatuses.includes(status)) {
-                    filter.status = status;
-                } else {
-                    filter.status = 'RESTRICTED_VIEW';
-                }
-            } else {
-                filter.status = { $in: visibleStatuses };
-            }
-        } else {
-            filter.employee = req.user.id;
-            if (status && status !== 'All') {
-                if (status === 'History') {
-                    filter.status = { $in: ['Approved', 'Rejected', 'Cancelled'] };
-                } else {
-                    filter.status = status;
-                }
-            }
+            console.log('[Leave] Sent status to employee:', employeeEmail);
+            return { sent: [employeeEmail] };
+        } catch (err) {
+            console.error('[Leave] Failed to email employee:', err.message || err);
         }
+    }
 
-        let resolvedOwner = null;
-        if (
-            employeeKey &&
-            (req.user.role === 'hod' ||
+    /** Check if any day in [startDate, endDate] (inclusive) is a government holiday. */
+    function hasHolidayInRange(startDate, endDate) {
+        const start = parseLocalDate(startDate);
+        const end = parseLocalDate(endDate);
+        if (!start || !end || start > end) return false;
+        const current = new Date(start);
+        while (current <= end) {
+            if (isPublicHoliday(current)) return true;
+            current.setDate(current.getDate() + 1);
+        }
+        return false;
+    }
+
+    function parseLocalDate(dateStr) {
+        if (!dateStr) return null;
+        const s = String(dateStr).trim();
+        const match = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+        if (match) {
+            const y = parseInt(match[1], 10), m = parseInt(match[2], 10) - 1, d = parseInt(match[3], 10);
+            const date = new Date(y, m, d);
+            return isNaN(date.getTime()) ? null : date;
+        }
+        const d = new Date(dateStr);
+        return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+
+    // Get all leave requests
+    router.get('/', authMiddleware, async (req, res) => {
+        try {
+            const { status } = req.query;
+            // Accept Employee._id, User._id, or HR code — never match by name alone for ownership
+            const employeeKey = String(
+                req.query.employeeRecordId || req.query.employeeId || ''
+            ).trim();
+            const view = String(req.query.view || '').toLowerCase();
+            const isLite = view === 'lite' || view === 'vacation';
+            const page = parseInt(req.query.page, 10);
+            const limit = parseInt(req.query.limit, 10);
+            const paginate = !isLite && !isNaN(page) && page > 0 && !isNaN(limit) && limit > 0;
+            const search = String(req.query.search || '').trim();
+            const department = String(req.query.department || '').trim();
+            const reportingManager = String(req.query.reportingManager || req.query.manager || '').trim();
+            const year = String(req.query.year || '').trim();
+            const month = String(req.query.month || '').trim();
+            const startDate = String(req.query.startDate || '').trim();
+            const endDate = String(req.query.endDate || '').trim();
+            const leaveType = String(req.query.leaveType || '').trim();
+            let filter = {};
+
+            if (req.user.role === 'hod') {
+                if (status && status !== 'All') {
+                    if (status === 'History') {
+                        filter.status = { $in: ['Approved', 'Rejected', 'Cancelled'] };
+                    } else {
+                        filter.status = status;
+                    }
+                } else {
+                    filter.status = { $in: ['Pending', 'HOD Approved', 'Approved', 'Rejected', 'Cancelled'] };
+                }
+            } else if (
                 req.user.role === 'admin' ||
                 req.user.role === 'hr' ||
                 req.user.role === 'viewer' ||
-                req.user.role === 'authorize_user')
-        ) {
-            resolvedOwner = await resolveLeaveOwnerIds(employeeKey, { User, Employee });
-            const ownerFilter = buildEmployeeLeaveMongoFilter(resolvedOwner);
-            if (ownerFilter) {
-                filter = andMongoClause(filter, ownerFilter);
-            } else {
-                filter = andMongoClause(filter, { _id: null });
-            }
-        }
+                req.user.role === 'authorize_user'
+            ) {
+                const visibleStatuses = ['Pending', 'HOD Approved', 'Approved', 'Rejected', 'Cancelled'];
 
-        if (isLite) {
-            filter.status = { $in: ['Approved', 'HOD Approved'] };
-        }
-
-        if (search) {
-            const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-            const searchOr = [
-                { employeeName: regex },
-                { employeeId: regex },
-            ];
-            const searchOwner = await resolveLeaveOwnerIds(search, { User, Employee });
-            const searchOwnerFilter = buildEmployeeLeaveMongoFilter(searchOwner);
-            if (searchOwnerFilter) {
-                searchOr.push(searchOwnerFilter);
-            }
-            filter = andMongoClause(filter, { $or: searchOr });
-        }
-        if (department && department !== 'All') {
-            filter.department = department;
-        }
-        if (reportingManager && reportingManager !== 'All') {
-            filter.reportingManager = reportingManager;
-        }
-        if (leaveType && leaveType !== 'All') {
-            if (leaveType === 'Annual Leave') {
-                filter.leaveType = { $in: ['Annual Leave', 'Vacation'] };
+                if (status && status !== 'All') {
+                    if (status === 'History') {
+                        filter.status = { $in: ['Approved', 'Rejected', 'Cancelled'] };
+                    } else if (visibleStatuses.includes(status)) {
+                        filter.status = status;
+                    } else {
+                        filter.status = 'RESTRICTED_VIEW';
+                    }
+                } else {
+                    filter.status = { $in: visibleStatuses };
+                }
             } else {
-                filter.leaveType = leaveType;
+                filter.employee = req.user.id;
+                if (status && status !== 'All') {
+                    if (status === 'History') {
+                        filter.status = { $in: ['Approved', 'Rejected', 'Cancelled'] };
+                    } else {
+                        filter.status = status;
+                    }
+                }
             }
-        }
-        // Date filters — match Leave Management UI (UTC year/month on startDate)
-        if (year && year !== 'All') {
-            const y = parseInt(year, 10);
-            if (!Number.isNaN(y)) {
-                if (month && month !== 'All') {
-                    const m = parseInt(month, 10);
-                    if (!Number.isNaN(m) && m >= 0 && m <= 11) {
+
+            let resolvedOwner = null;
+            if (
+                employeeKey &&
+                (req.user.role === 'hod' ||
+                    req.user.role === 'admin' ||
+                    req.user.role === 'hr' ||
+                    req.user.role === 'viewer' ||
+                    req.user.role === 'authorize_user')
+            ) {
+                resolvedOwner = await resolveLeaveOwnerIds(employeeKey, { User, Employee });
+                const ownerFilter = buildEmployeeLeaveMongoFilter(resolvedOwner);
+                if (ownerFilter) {
+                    filter = andMongoClause(filter, ownerFilter);
+                } else {
+                    filter = andMongoClause(filter, { _id: null });
+                }
+            }
+
+            if (isLite) {
+                filter.status = { $in: ['Approved', 'HOD Approved'] };
+            }
+
+            if (search) {
+                const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+                const searchOr = [
+                    { employeeName: regex },
+                    { employeeId: regex },
+                ];
+                const searchOwner = await resolveLeaveOwnerIds(search, { User, Employee });
+                const searchOwnerFilter = buildEmployeeLeaveMongoFilter(searchOwner);
+                if (searchOwnerFilter) {
+                    searchOr.push(searchOwnerFilter);
+                }
+                filter = andMongoClause(filter, { $or: searchOr });
+            }
+            if (department && department !== 'All') {
+                filter.department = department;
+            }
+            if (reportingManager && reportingManager !== 'All') {
+                filter.reportingManager = reportingManager;
+            }
+            if (leaveType && leaveType !== 'All') {
+                if (leaveType === 'Annual Leave') {
+                    filter.leaveType = { $in: ['Annual Leave', 'Vacation'] };
+                } else {
+                    filter.leaveType = leaveType;
+                }
+            }
+            // Date filters — match Leave Management UI (UTC year/month on startDate)
+            if (year && year !== 'All') {
+                const y = parseInt(year, 10);
+                if (!Number.isNaN(y)) {
+                    if (month && month !== 'All') {
+                        const m = parseInt(month, 10);
+                        if (!Number.isNaN(m) && m >= 0 && m <= 11) {
+                            filter.startDate = {
+                                $gte: new Date(Date.UTC(y, m, 1)),
+                                $lte: new Date(Date.UTC(y, m + 1, 0, 23, 59, 59, 999)),
+                            };
+                        }
+                    } else {
                         filter.startDate = {
-                            $gte: new Date(Date.UTC(y, m, 1)),
-                            $lte: new Date(Date.UTC(y, m + 1, 0, 23, 59, 59, 999)),
+                            $gte: new Date(Date.UTC(y, 0, 1)),
+                            $lte: new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999)),
                         };
                     }
-                } else {
-                    filter.startDate = {
-                        $gte: new Date(Date.UTC(y, 0, 1)),
-                        $lte: new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999)),
-                    };
+                }
+            } else if (month && month !== 'All') {
+                const m = parseInt(month, 10);
+                if (!Number.isNaN(m) && m >= 0 && m <= 11) {
+                    filter.$expr = { $eq: [{ $month: '$startDate' }, m + 1] };
                 }
             }
-        } else if (month && month !== 'All') {
-            const m = parseInt(month, 10);
-            if (!Number.isNaN(m) && m >= 0 && m <= 11) {
-                filter.$expr = { $eq: [{ $month: '$startDate' }, m + 1] };
+            if (startDate) {
+                const d = new Date(startDate);
+                if (!Number.isNaN(d.getTime())) {
+                    filter.startDate = { ...(filter.startDate || {}), $gte: d };
+                }
             }
-        }
-        if (startDate) {
-            const d = new Date(startDate);
-            if (!Number.isNaN(d.getTime())) {
-                filter.startDate = { ...(filter.startDate || {}), $gte: d };
+            if (endDate) {
+                const d = new Date(endDate);
+                if (!Number.isNaN(d.getTime())) {
+                    d.setHours(23, 59, 59, 999);
+                    filter.endDate = { $lte: d };
+                }
             }
-        }
-        if (endDate) {
-            const d = new Date(endDate);
-            if (!Number.isNaN(d.getTime())) {
-                d.setHours(23, 59, 59, 999);
-                filter.endDate = { $lte: d };
+
+            const cacheKey = leaveListCacheKey(req.user?.role, status, employeeKey || '')
+                + (isLite ? '|lite' : '')
+                + (paginate
+                    ? `|p${page}|l${limit}|s${search}|d${department}|m${reportingManager}|y${year}|mo${month}|sd${startDate}|ed${endDate}|lt${leaveType}`
+                    : '|all|v3leaveDays');
+            const skipCache =
+                String(req.query.fresh || '') === '1' ||
+                String(req.query.fresh || '').toLowerCase() === 'true';
+            const cachedLeaves = skipCache ? null : getLeaveListCache(cacheKey);
+            if (cachedLeaves) {
+                return res.json(cachedLeaves);
             }
-        }
 
-        const cacheKey = leaveListCacheKey(req.user?.role, status, employeeKey || '')
-            + (isLite ? '|lite' : '')
-            + (paginate
-                ? `|p${page}|l${limit}|s${search}|d${department}|m${reportingManager}|y${year}|mo${month}|sd${startDate}|ed${endDate}|lt${leaveType}`
-                : '|all|v3leaveDays');
-        const skipCache =
-            String(req.query.fresh || '') === '1' ||
-            String(req.query.fresh || '').toLowerCase() === 'true';
-        const cachedLeaves = skipCache ? null : getLeaveListCache(cacheKey);
-        if (cachedLeaves) {
-            return res.json(cachedLeaves);
-        }
+            const LEAVE_TABLE_SELECT =
+                'employee employeeRecordId employeeId employeeName company department reportingManager leaveType startDate endDate leaveDays importSource reason status appliedOn requestAirfare airfareStatus isPastLeave changeStatus changedBy changedOn requesterRole hodApprovedBy adminApprovedBy';
 
-        const LEAVE_TABLE_SELECT =
-            'employee employeeRecordId employeeId employeeName company department reportingManager leaveType startDate endDate leaveDays importSource reason status appliedOn requestAirfare airfareStatus isPastLeave changeStatus changedBy changedOn requesterRole hodApprovedBy adminApprovedBy';
+            let leaveRequests;
+            if (isLite) {
+                leaveRequests = await LeaveRequest.find(filter)
+                    .select('employee employeeRecordId employeeId employeeName leaveType startDate endDate leaveDays importSource status travellingDate lastWorkingDay returnDate firstWorkingDay department appliedOn requestAirfare')
+                    .sort({ appliedOn: -1 })
+                    .lean();
+                leaveRequests = await enrichLeaveRowsWithEmployeeIdentity(leaveRequests, { User, Employee });
+                setLeaveListCache(cacheKey, leaveRequests);
+                return res.json(leaveRequests);
+            }
 
-        let leaveRequests;
-        if (isLite) {
+            if (paginate) {
+                const safeLimit = Math.min(100, Math.max(1, limit));
+                const skip = (page - 1) * safeLimit;
+
+                let baseStatusFilter = {};
+                if (req.user.role === 'hod' || req.user.role === 'admin' || req.user.role === 'hr' || req.user.role === 'viewer' || req.user.role === 'authorize_user') {
+                    baseStatusFilter.status = { $in: ['Pending', 'HOD Approved', 'Approved', 'Rejected', 'Cancelled'] };
+                } else {
+                    baseStatusFilter.employee = req.user.id;
+                }
+                if (employeeKey && (req.user.role === 'hod' || req.user.role === 'admin' || req.user.role === 'hr' || req.user.role === 'viewer' || req.user.role === 'authorize_user')) {
+                    const ownerFilter = buildEmployeeLeaveMongoFilter(resolvedOwner || await resolveLeaveOwnerIds(employeeKey, { User, Employee }));
+                    if (ownerFilter) {
+                        baseStatusFilter = andMongoClause(baseStatusFilter, ownerFilter);
+                    } else {
+                        baseStatusFilter = andMongoClause(baseStatusFilter, { _id: null });
+                    }
+                }
+
+                const metricsKey = `metrics|${req.user?.role || ''}|${employeeKey || ''}|v2`;
+                let metricsBundle = getLeaveMetricsCache(metricsKey);
+                if (!metricsBundle) {
+                    const [pending, approved, rejected, allVisible, departments, managers] = await Promise.all([
+                        LeaveRequest.countDocuments(andMongoClause({ ...baseStatusFilter }, { status: 'Pending' })),
+                        LeaveRequest.countDocuments(andMongoClause({ ...baseStatusFilter }, { status: 'Approved' })),
+                        LeaveRequest.countDocuments(andMongoClause({ ...baseStatusFilter }, { status: 'Rejected' })),
+                        LeaveRequest.countDocuments(baseStatusFilter),
+                        LeaveRequest.distinct('department', baseStatusFilter),
+                        LeaveRequest.distinct('reportingManager', baseStatusFilter),
+                    ]);
+                    metricsBundle = {
+                        metrics: { total: allVisible, pending, approved, rejected },
+                        filterOptions: {
+                            departments: (departments || []).filter(Boolean).sort(),
+                            managers: (managers || []).filter(Boolean).sort(),
+                        },
+                    };
+                    setLeaveMetricsCache(metricsKey, metricsBundle);
+                }
+
+                const [rowsRaw, total] = await Promise.all([
+                    LeaveRequest.find(filter)
+                        .select(LEAVE_TABLE_SELECT)
+                        .populate('employee', 'username emailId employeeId role')
+                        .sort({ appliedOn: -1 })
+                        .skip(skip)
+                        .limit(safeLimit)
+                        .lean(),
+                    LeaveRequest.countDocuments(filter),
+                ]);
+                const rows = await enrichLeaveRowsWithEmployeeIdentity(rowsRaw, { User, Employee });
+
+                const payload = {
+                    data: rows,
+                    total,
+                    page,
+                    limit: safeLimit,
+                    totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+                    metrics: metricsBundle.metrics,
+                    filterOptions: metricsBundle.filterOptions,
+                };
+                setLeaveListCache(cacheKey, payload);
+                return res.json(payload);
+            }
+
             leaveRequests = await LeaveRequest.find(filter)
-                .select('employee employeeRecordId employeeId employeeName leaveType startDate endDate leaveDays importSource status travellingDate lastWorkingDay returnDate firstWorkingDay department appliedOn requestAirfare')
+                .populate('employee', 'username emailId employeeId role')
+                .populate('hodApprovedBy', 'username')
+                .populate('adminApprovedBy', 'username')
+                .populate('changedByUser', 'username')
                 .sort({ appliedOn: -1 })
                 .lean();
+
             leaveRequests = await enrichLeaveRowsWithEmployeeIdentity(leaveRequests, { User, Employee });
+
             setLeaveListCache(cacheKey, leaveRequests);
-            return res.json(leaveRequests);
+
+            res.json(leaveRequests);
+        } catch (error) {
+            console.error('Error fetching leave requests:', error);
+            res.status(500).json({ message: 'Error fetching leave requests', error: error.message });
         }
+    });
 
-        if (paginate) {
-            const safeLimit = Math.min(100, Math.max(1, limit));
-            const skip = (page - 1) * safeLimit;
-
-            let baseStatusFilter = {};
-            if (req.user.role === 'hod' || req.user.role === 'admin' || req.user.role === 'hr' || req.user.role === 'viewer' || req.user.role === 'authorize_user') {
-                baseStatusFilter.status = { $in: ['Pending', 'HOD Approved', 'Approved', 'Rejected', 'Cancelled'] };
-            } else {
-                baseStatusFilter.employee = req.user.id;
+    /**
+     * Admin/HR-only consistency probe for one employee (dev/validation).
+     * GET /api/leave-requests/consistency-check?employeeRecordId=<Employee._id>
+     */
+    router.get('/consistency-check', authMiddleware, async (req, res) => {
+        try {
+            const role = String(req.user?.role || '').toLowerCase();
+            if (role !== 'admin' && role !== 'hr') {
+                return res.status(403).json({ message: 'Admin or HR only' });
             }
-            if (employeeKey && (req.user.role === 'hod' || req.user.role === 'admin' || req.user.role === 'hr' || req.user.role === 'viewer' || req.user.role === 'authorize_user')) {
-                const ownerFilter = buildEmployeeLeaveMongoFilter(resolvedOwner || await resolveLeaveOwnerIds(employeeKey, { User, Employee }));
-                if (ownerFilter) {
-                    baseStatusFilter = andMongoClause(baseStatusFilter, ownerFilter);
-                } else {
-                    baseStatusFilter = andMongoClause(baseStatusFilter, { _id: null });
-                }
+            const key = String(req.query.employeeRecordId || req.query.employeeId || '').trim();
+            if (!key) {
+                return res.status(400).json({ message: 'employeeRecordId required' });
+            }
+            const resolved = await resolveLeaveOwnerIds(key, { User, Employee });
+            const ownerFilter = buildEmployeeLeaveMongoFilter(resolved);
+            if (!ownerFilter || !resolved.employeeRecordId) {
+                return res.status(404).json({ message: 'Employee not found', resolved });
+            }
+            const leaves = await LeaveRequest.find(ownerFilter)
+                .select('employee employeeRecordId employeeId employeeName startDate endDate leaveDays importSource leaveType status requestAirfare appliedOn')
+                .sort({ startDate: -1 })
+                .lean();
+            const enriched = await enrichLeaveRowsWithEmployeeIdentity(leaves, { User, Employee });
+            const byStatus = enriched.reduce((acc, l) => {
+                const s = l.status || 'Unknown';
+                acc[s] = (acc[s] || 0) + 1;
+                return acc;
+            }, {});
+            res.json({
+                employeeRecordId: resolved.employeeRecordId,
+                employeeCode: resolved.employeeCode,
+                employeeName: resolved.employeeName,
+                ownerIds: resolved.ownerIds,
+                totalLeaveRecords: enriched.length,
+                byStatus,
+                leaves: enriched,
+            });
+        } catch (error) {
+            console.error('consistency-check error:', error);
+            res.status(500).json({ message: error.message });
+        }
+    });
+
+    // One-Click Manager Decision endpoint for email links (Public / token-secured)
+    router.get('/decision', async (req, res) => {
+        try {
+            const { token, action } = req.query;
+            if (!token || !action) {
+                return res.status(400).send(renderDecisionHtmlPage({
+                    title: 'Invalid Request',
+                    heading: 'Invalid Decision Link',
+                    status: 'Error',
+                    message: 'The link you clicked is missing required parameters or is incomplete.',
+                    isSuccess: false
+                }));
             }
 
-            const metricsKey = `metrics|${req.user?.role || ''}|${employeeKey || ''}|v2`;
-            let metricsBundle = getLeaveMetricsCache(metricsKey);
-            if (!metricsBundle) {
-                const [pending, approved, rejected, allVisible, departments, managers] = await Promise.all([
-                    LeaveRequest.countDocuments(andMongoClause({ ...baseStatusFilter }, { status: 'Pending' })),
-                    LeaveRequest.countDocuments(andMongoClause({ ...baseStatusFilter }, { status: 'Approved' })),
-                    LeaveRequest.countDocuments(andMongoClause({ ...baseStatusFilter }, { status: 'Rejected' })),
-                    LeaveRequest.countDocuments(baseStatusFilter),
-                    LeaveRequest.distinct('department', baseStatusFilter),
-                    LeaveRequest.distinct('reportingManager', baseStatusFilter),
-                ]);
-                metricsBundle = {
-                    metrics: { total: allVisible, pending, approved, rejected },
-                    filterOptions: {
-                        departments: (departments || []).filter(Boolean).sort(),
-                        managers: (managers || []).filter(Boolean).sort(),
-                    },
-                };
-                setLeaveMetricsCache(metricsKey, metricsBundle);
+            const io = req.app.get('io');
+            const result = await handleManagerDecision({
+                token,
+                action,
+                io
+            });
+
+            if (!result.success) {
+                return res.send(renderDecisionHtmlPage({
+                    title: 'Notice - Leave Request',
+                    heading: result.alreadyFinal ? 'Notice: Action Already Completed' : 'Action Failed',
+                    status: result.status || 'Info',
+                    message: result.message,
+                    leave: result.leave,
+                    isSuccess: false
+                }));
             }
 
-            const [rowsRaw, total] = await Promise.all([
-                LeaveRequest.find(filter)
-                    .select(LEAVE_TABLE_SELECT)
-                    .populate('employee', 'username emailId employeeId role')
-                    .sort({ appliedOn: -1 })
-                    .skip(skip)
-                    .limit(safeLimit)
-                    .lean(),
-                LeaveRequest.countDocuments(filter),
-            ]);
-            const rows = await enrichLeaveRowsWithEmployeeIdentity(rowsRaw, { User, Employee });
-
-            const payload = {
-                data: rows,
-                total,
-                page,
-                limit: safeLimit,
-                totalPages: Math.max(1, Math.ceil(total / safeLimit)),
-                metrics: metricsBundle.metrics,
-                filterOptions: metricsBundle.filterOptions,
-            };
-            setLeaveListCache(cacheKey, payload);
-            return res.json(payload);
-        }
-
-        leaveRequests = await LeaveRequest.find(filter)
-            .populate('employee', 'username emailId employeeId role')
-            .populate('hodApprovedBy', 'username')
-            .populate('adminApprovedBy', 'username')
-            .populate('changedByUser', 'username')
-            .sort({ appliedOn: -1 })
-            .lean();
-
-        leaveRequests = await enrichLeaveRowsWithEmployeeIdentity(leaveRequests, { User, Employee });
-
-        setLeaveListCache(cacheKey, leaveRequests);
-
-        res.json(leaveRequests);
-    } catch (error) {
-        console.error('Error fetching leave requests:', error);
-        res.status(500).json({ message: 'Error fetching leave requests', error: error.message });
-    }
-});
-
-/**
- * Admin/HR-only consistency probe for one employee (dev/validation).
- * GET /api/leave-requests/consistency-check?employeeRecordId=<Employee._id>
- */
-router.get('/consistency-check', authMiddleware, async (req, res) => {
-    try {
-        const role = String(req.user?.role || '').toLowerCase();
-        if (role !== 'admin' && role !== 'hr') {
-            return res.status(403).json({ message: 'Admin or HR only' });
-        }
-        const key = String(req.query.employeeRecordId || req.query.employeeId || '').trim();
-        if (!key) {
-            return res.status(400).json({ message: 'employeeRecordId required' });
-        }
-        const resolved = await resolveLeaveOwnerIds(key, { User, Employee });
-        const ownerFilter = buildEmployeeLeaveMongoFilter(resolved);
-        if (!ownerFilter || !resolved.employeeRecordId) {
-            return res.status(404).json({ message: 'Employee not found', resolved });
-        }
-        const leaves = await LeaveRequest.find(ownerFilter)
-            .select('employee employeeRecordId employeeId employeeName startDate endDate leaveDays importSource leaveType status requestAirfare appliedOn')
-            .sort({ startDate: -1 })
-            .lean();
-        const enriched = await enrichLeaveRowsWithEmployeeIdentity(leaves, { User, Employee });
-        const byStatus = enriched.reduce((acc, l) => {
-            const s = l.status || 'Unknown';
-            acc[s] = (acc[s] || 0) + 1;
-            return acc;
-        }, {});
-        res.json({
-            employeeRecordId: resolved.employeeRecordId,
-            employeeCode: resolved.employeeCode,
-            employeeName: resolved.employeeName,
-            ownerIds: resolved.ownerIds,
-            totalLeaveRecords: enriched.length,
-            byStatus,
-            leaves: enriched,
-        });
-    } catch (error) {
-        console.error('consistency-check error:', error);
-        res.status(500).json({ message: error.message });
-    }
-});
-
-// One-Click Manager Decision endpoint for email links (Public / token-secured)
-router.get('/decision', async (req, res) => {
-    try {
-        const { token, action } = req.query;
-        if (!token || !action) {
-            return res.status(400).send(renderDecisionHtmlPage({
-                title: 'Invalid Request',
-                heading: 'Invalid Decision Link',
-                status: 'Error',
-                message: 'The link you clicked is missing required parameters or is incomplete.',
-                isSuccess: false
-            }));
-        }
-
-        const io = req.app.get('io');
-        const result = await handleManagerDecision({
-            token,
-            action,
-            io
-        });
-
-        if (!result.success) {
+            const isApproved = result.finalStatus === 'Approved';
+            const isRejected = result.finalStatus === 'Rejected';
             return res.send(renderDecisionHtmlPage({
-                title: 'Notice - Leave Request',
-                heading: result.alreadyFinal ? 'Notice: Action Already Completed' : 'Action Failed',
-                status: result.status || 'Info',
+                title: isApproved ? 'Leave Request Approved' : (isRejected ? 'Leave Request Rejected' : 'Response Recorded'),
+                heading: isApproved ? 'Leave Request Approved!' : (isRejected ? 'Leave Request Rejected' : 'Response Recorded'),
+                status: result.finalStatus,
                 message: result.message,
                 leave: result.leave,
+                managerName: result.managerName,
+                isSuccess: true
+            }));
+        } catch (err) {
+            console.error('Error handling manager decision GET:', err);
+            res.status(500).send(renderDecisionHtmlPage({
+                title: 'Error',
+                heading: 'Error Processing Request',
+                status: 'Error',
+                message: 'An unexpected error occurred while processing your request. Please try again or log in to the Sonashi HRMS.',
                 isSuccess: false
             }));
         }
+    });
 
-        const isApproved = result.finalStatus === 'Approved';
-        const isRejected = result.finalStatus === 'Rejected';
-        return res.send(renderDecisionHtmlPage({
-            title: isApproved ? 'Leave Request Approved' : (isRejected ? 'Leave Request Rejected' : 'Response Recorded'),
-            heading: isApproved ? 'Leave Request Approved!' : (isRejected ? 'Leave Request Rejected' : 'Response Recorded'),
-            status: result.finalStatus,
-            message: result.message,
-            leave: result.leave,
-            managerName: result.managerName,
-            isSuccess: true
-        }));
-    } catch (err) {
-        console.error('Error handling manager decision GET:', err);
-        res.status(500).send(renderDecisionHtmlPage({
-            title: 'Error',
-            heading: 'Error Processing Request',
-            status: 'Error',
-            message: 'An unexpected error occurred while processing your request. Please try again or log in to the Sonashi HRMS.',
-            isSuccess: false
-        }));
-    }
-});
+    // JSON API endpoint for manager decision (from UI or authenticated client)
+    router.post('/decision', authMiddleware, async (req, res) => {
+        try {
+            const { token, leaveId, managerEmail, action, remarks } = req.body;
+            const io = req.app.get('io');
 
-// JSON API endpoint for manager decision (from UI or authenticated client)
-router.post('/decision', authMiddleware, async (req, res) => {
-    try {
-        const { token, leaveId, managerEmail, action, remarks } = req.body;
-        const io = req.app.get('io');
+            const result = await handleManagerDecision({
+                token,
+                leaveId,
+                managerEmail,
+                action,
+                remarks,
+                actorUser: req.user,
+                io
+            });
 
-        const result = await handleManagerDecision({
-            token,
-            leaveId,
-            managerEmail,
-            action,
-            remarks,
-            actorUser: req.user,
-            io
-        });
+            if (!result.success) {
+                return res.status(result.alreadyFinal ? 200 : 400).json(result);
+            }
 
-        if (!result.success) {
-            return res.status(result.alreadyFinal ? 200 : 400).json(result);
+            res.json(result);
+        } catch (err) {
+            console.error('Error handling manager decision POST:', err);
+            res.status(500).json({ success: false, message: 'Server error processing manager decision', error: err.message });
         }
+    });
 
-        res.json(result);
-    } catch (err) {
-        console.error('Error handling manager decision POST:', err);
-        res.status(500).json({ success: false, message: 'Server error processing manager decision', error: err.message });
-    }
-});
-
-// Manual trigger for 3-day pending reminders
-router.post('/run-reminders', authMiddleware, async (req, res) => {
-    try {
-        if (req.user.role !== 'admin' && req.user.role !== 'hr') {
-            return res.status(403).json({ message: 'Only admin or HR can trigger reminders' });
+    // Manual trigger for 3-day pending reminders
+    router.post('/run-reminders', authMiddleware, async (req, res) => {
+        try {
+            if (req.user.role !== 'admin' && req.user.role !== 'hr') {
+                return res.status(403).json({ message: 'Only admin or HR can trigger reminders' });
+            }
+            const results = await sendThreeDayPendingReminders();
+            res.json({ success: true, processed: results.length, details: results });
+        } catch (err) {
+            console.error('Error triggering reminders:', err);
+            res.status(500).json({ success: false, error: err.message });
         }
-        const results = await sendThreeDayPendingReminders();
-        res.json({ success: true, processed: results.length, details: results });
-    } catch (err) {
-        console.error('Error triggering reminders:', err);
-        res.status(500).json({ success: false, error: err.message });
-    }
-});
+    });
 
-// Create a new leave request
-router.post('/', authMiddleware, async (req, res) => {
-    try {
-        if (req.user.role === 'viewer' || req.user.role === 'authorize_user') {
-            return res.status(403).json({ message: 'This role cannot create leave requests' });
-        }
+    // Create a new leave request
+    router.post('/', authMiddleware, async (req, res) => {
+        try {
+            if (req.user.role === 'viewer' || req.user.role === 'authorize_user') {
+                return res.status(403).json({ message: 'This role cannot create leave requests' });
+            }
 
-        const {
-            employeeId,
-            employeeName,
-            company,
-            department,
-            reportingManager,
-            approvalManager,
-            approvalManagers,
-            leaveType,
-            startDate,
-            endDate,
-            reason,
-            requestAirfare
-        } = req.body;
+            const {
+                employeeId,
+                employeeName,
+                company,
+                department,
+                reportingManager,
+                approvalManager,
+                approvalManagers,
+                leaveType,
+                startDate,
+                endDate,
+                reason,
+                requestAirfare
+            } = req.body;
 
-        let normalizedApprovalManagers = [];
-        if (Array.isArray(approvalManagers)) {
-            normalizedApprovalManagers = approvalManagers.map(m => String(m).trim()).filter(Boolean);
-        } else if (typeof approvalManagers === 'string' && approvalManagers.trim()) {
-            normalizedApprovalManagers = approvalManagers.split(',').map(m => m.trim()).filter(Boolean);
-        } else if (approvalManager && typeof approvalManager === 'string' && approvalManager.trim()) {
-            normalizedApprovalManagers = [approvalManager.trim()];
-        }
-        const primaryApprovalManager = normalizedApprovalManagers[0] || (typeof approvalManager === 'string' ? approvalManager.trim() : '');
+            let normalizedApprovalManagers = [];
+            if (Array.isArray(approvalManagers)) {
+                normalizedApprovalManagers = approvalManagers.map(m => String(m).trim()).filter(Boolean);
+            } else if (typeof approvalManagers === 'string' && approvalManagers.trim()) {
+                normalizedApprovalManagers = approvalManagers.split(',').map(m => m.trim()).filter(Boolean);
+            } else if (approvalManager && typeof approvalManager === 'string' && approvalManager.trim()) {
+                normalizedApprovalManagers = [approvalManager.trim()];
+            }
+            const primaryApprovalManager = normalizedApprovalManagers[0] || (typeof approvalManager === 'string' ? approvalManager.trim() : '');
 
-        const resolved = await resolveLeaveEmployeeTarget(employeeId, employeeName, req.user.id);
-        const targetUserId = resolved.targetId;
-        const resolvedEmployeeName = resolved.employeeName || employeeName || req.user.username;
+            const resolved = await resolveLeaveEmployeeTarget(employeeId, employeeName, req.user.id);
+            const targetUserId = resolved.targetId;
+            const resolvedEmployeeName = resolved.employeeName || employeeName || req.user.username;
 
-        let employeeObj = null;
-        if (employeeId && isObjectIdStr(String(employeeId))) {
-            employeeObj = await Employee.findById(employeeId);
-        } else if (req.user && req.user.employeeId) {
-            employeeObj = await Employee.findById(req.user.employeeId);
-        }
+            let employeeObj = null;
+            if (employeeId && isObjectIdStr(String(employeeId))) {
+                employeeObj = await Employee.findById(employeeId);
+            } else if (req.user && req.user.employeeId) {
+                employeeObj = await Employee.findById(req.user.employeeId);
+            }
 
-        // Validate dates against Employee's Joining Date (DOJ)
-        if (startDate && endDate) {
-            const start = new Date(startDate);
-            const end = new Date(endDate);
-            if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
-                if (!employeeObj && req.user) {
-                    employeeObj = await Employee.findOne({
-                        $or: [
-                            { employeeName: req.user.username },
-                            { emailId: req.user.emailId }
-                        ]
-                    });
-                }
-
-                if (employeeObj && employeeObj.doj) {
-                    const joiningDate = new Date(employeeObj.doj);
-                    joiningDate.setHours(0, 0, 0, 0);
-                    start.setHours(0, 0, 0, 0);
-                    end.setHours(0, 0, 0, 0);
-
-                    if (start < joiningDate || end < joiningDate) {
-                        return res.status(400).json({
-                            message: `Leave dates cannot be before the Employee's Joining Date (${joiningDate.toLocaleDateString('en-GB')})`
+            // Validate dates against Employee's Joining Date (DOJ)
+            if (startDate && endDate) {
+                const start = new Date(startDate);
+                const end = new Date(endDate);
+                if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
+                    if (!employeeObj && req.user) {
+                        employeeObj = await Employee.findOne({
+                            $or: [
+                                { employeeName: req.user.username },
+                                { emailId: req.user.emailId }
+                            ]
                         });
+                    }
+
+                    if (employeeObj && employeeObj.doj) {
+                        const joiningDate = new Date(employeeObj.doj);
+                        joiningDate.setHours(0, 0, 0, 0);
+                        start.setHours(0, 0, 0, 0);
+                        end.setHours(0, 0, 0, 0);
+
+                        if (start < joiningDate || end < joiningDate) {
+                            return res.status(400).json({
+                                message: `Leave dates cannot be before the Employee's Joining Date (${joiningDate.toLocaleDateString('en-GB')})`
+                            });
+                        }
                     }
                 }
             }
-        }
 
-        const isPastLeave = req.body.isPastLeave === true;
-        const createChangeStatus = isPastLeave ? 'Approved' : 'Created';
-        const createRemarks = isPastLeave
-            ? (req.body.changeRemarks || 'Past leave created as approved')
-            : (req.body.changeRemarks || 'Leave request created');
-        const createEntry = buildChangeEntry(createChangeStatus, req.user, createRemarks);
+            const isPastLeave = req.body.isPastLeave === true;
+            const createChangeStatus = isPastLeave ? 'Approved' : 'Created';
+            const createRemarks = isPastLeave
+                ? (req.body.changeRemarks || 'Past leave created as approved')
+                : (req.body.changeRemarks || 'Leave request created');
+            const createEntry = buildChangeEntry(createChangeStatus, req.user, createRemarks);
 
-        // Capture requester role for Admin → Authorize User approval routing
-        let requesterRole = '';
-        try {
-            const ownerUser = await User.findById(targetUserId).select('role').lean();
-            requesterRole = ownerUser?.role || req.user.role || '';
-        } catch (_) {
-            requesterRole = req.user.role || '';
-        }
-
-        const newLeaveRequest = new LeaveRequest({
-            employee: targetUserId,
-            employeeName: resolvedEmployeeName,
-            company,
-            department,
-            reportingManager,
-            approvalManager: primaryApprovalManager,
-            approvalManagers: normalizedApprovalManagers,
-            leaveType,
-            startDate: new Date(startDate),
-            endDate: new Date(endDate),
-            leaveDays: req.body.leaveDays != null && Number.isFinite(Number(req.body.leaveDays))
-                ? Number(req.body.leaveDays)
-                : excelLeaveDays(startDate, endDate),
-            reason,
-            status: isPastLeave ? 'Approved' : 'Pending',
-            isPastLeave: isPastLeave,
-            adminApprovedBy: isPastLeave ? req.user.id : undefined,
-            adminApprovedAt: isPastLeave ? new Date() : undefined,
-            requestAirfare: req.body.requestAirfare === true || req.body.requestAirfare === 'true',
-            requesterRole,
-            submittedByUser: req.user?.id || req.user?._id || null,
-            changeStatus: createEntry.changeStatus,
-            changedBy: createEntry.changedBy,
-            changedByUser: createEntry.changedByUser,
-            changedOn: createEntry.changedOn,
-            changeRemarks: createEntry.remarks,
-            statusChangeHistory: [createEntry],
-            ...identityFieldsFromEmployee(employeeObj),
-        });
-
-        const savedRequest = await newLeaveRequest.save();
-        invalidateLeaveListCache();
-        await syncEmployeeVacationStatus(savedRequest);
-
-        if (isPastLeave && req.body.visaExpiryDate && employeeId) {
-            await Employee.findByIdAndUpdate(employeeId, { visaExpiryDate: new Date(req.body.visaExpiryDate) });
-            console.log(`[Leave] Updated Employee ${employeeId} visaExpiryDate to ${req.body.visaExpiryDate}`);
-        }
-
-        res.status(201).json(savedRequest);
-
-        const leaveSnapshot = {
-            employeeName: savedRequest.employeeName,
-            company: savedRequest.company,
-            leaveType: savedRequest.leaveType,
-            startDate: savedRequest.startDate,
-            endDate: savedRequest.endDate,
-            reason: savedRequest.reason,
-            appliedOn: savedRequest.appliedOn,
-            status: savedRequest.status,
-        };
-        const isAdminLeave = String(requesterRole || '').toLowerCase() === 'admin';
-
-        if (savedRequest.status === 'Pending') {
-            // Initiate the multi-manager approval workflow (sends to kailash@sonashi.ae and mahesh@sonashi.ae)
-            initAndSendLeaveApprovalWorkflow(savedRequest, {
-                transporter: getLeaveTransporter(),
-                submitter: req.user,
-                io: req.app.get('io')
-            }).catch(e => console.error('[LeaveWorkflow] Approval workflow email error:', e?.message || e));
-
-            if (isAdminLeave) {
-                sendAdminLeaveSubmittedEmail(savedRequest.toObject ? savedRequest.toObject() : savedRequest, {
-                    transporter: getLeaveTransporter(),
-                    submitter: req.user,
-                }).catch(e => console.error('[AdminLeave] Email to manager error:', e?.message || e));
+            // Capture requester role for Admin → Authorize User approval routing
+            let requesterRole = '';
+            try {
+                const ownerUser = await User.findById(targetUserId).select('role').lean();
+                requesterRole = ownerUser?.role || req.user.role || '';
+            } catch (_) {
+                requesterRole = req.user.role || '';
             }
+
+            const newLeaveRequest = new LeaveRequest({
+                employee: targetUserId,
+                employeeName: resolvedEmployeeName,
+                company,
+                department,
+                reportingManager,
+                approvalManager: primaryApprovalManager,
+                approvalManagers: normalizedApprovalManagers,
+                leaveType,
+                startDate: new Date(startDate),
+                endDate: new Date(endDate),
+                leaveDays: req.body.leaveDays != null && Number.isFinite(Number(req.body.leaveDays))
+                    ? Number(req.body.leaveDays)
+                    : excelLeaveDays(startDate, endDate),
+                reason,
+                status: isPastLeave ? 'Approved' : 'Pending',
+                isPastLeave: isPastLeave,
+                adminApprovedBy: isPastLeave ? req.user.id : undefined,
+                adminApprovedAt: isPastLeave ? new Date() : undefined,
+                requestAirfare: req.body.requestAirfare === true || req.body.requestAirfare === 'true',
+                requesterRole,
+                submittedByUser: req.user?.id || req.user?._id || null,
+                changeStatus: createEntry.changeStatus,
+                changedBy: createEntry.changedBy,
+                changedByUser: createEntry.changedByUser,
+                changedOn: createEntry.changedOn,
+                changeRemarks: createEntry.remarks,
+                statusChangeHistory: [createEntry],
+                ...identityFieldsFromEmployee(employeeObj),
+            });
+
+            const savedRequest = await newLeaveRequest.save();
+            invalidateLeaveListCache();
+            await syncEmployeeVacationStatus(savedRequest);
+
+            if (isPastLeave && req.body.visaExpiryDate && employeeId) {
+                await Employee.findByIdAndUpdate(employeeId, { visaExpiryDate: new Date(req.body.visaExpiryDate) });
+                console.log(`[Leave] Updated Employee ${employeeId} visaExpiryDate to ${req.body.visaExpiryDate}`);
+            }
+
+            res.status(201).json(savedRequest);
+
+            const leaveSnapshot = {
+                employeeName: savedRequest.employeeName,
+                company: savedRequest.company,
+                leaveType: savedRequest.leaveType,
+                startDate: savedRequest.startDate,
+                endDate: savedRequest.endDate,
+                reason: savedRequest.reason,
+                appliedOn: savedRequest.appliedOn,
+                status: savedRequest.status,
+            };
+            const isAdminLeave = String(requesterRole || '').toLowerCase() === 'admin';
+
+            if (savedRequest.status === 'Pending') {
+                    dispatchPendingLeaveSubmissionEmails(savedRequest, {
+                        isAdminLeave,
+                        transporter: getLeaveTransporter(),
+                    submitter: req.user,
+    io: req.app.get('io'),
+            }).catch (e => console.error('[Leave] Pending leave submission email dispatch error:', e?.message || e));
         }
 
-        if (!isPastLeave) {
-            const io = req.app.get('io');
-            notifyLeaveSubmitted(io, savedRequest)
-                .catch((e) => console.error('[Leave] Notification error:', e));
-        }
+if (!isPastLeave) {
+    const io = req.app.get('io');
+    notifyLeaveSubmitted(io, savedRequest)
+        .catch((e) => console.error('[Leave] Notification error:', e));
+}
     } catch (error) {
-        console.error('Error creating leave request:', error);
-        res.status(400).json({ message: 'Error creating leave request', error: error.message });
-    }
+    console.error('Error creating leave request:', error);
+    res.status(400).json({ message: 'Error creating leave request', error: error.message });
+}
 });
 
 
@@ -1276,6 +1195,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
                         let idx = responses.findIndex(r => r.managerEmail === uEmail || r.managerName.toLowerCase() === uName);
                         if (idx === -1) idx = 0;
                         const currentMgr = responses[idx];
+                        const wasAlreadyRejected = currentMgr.action === 'Rejected';
                         currentMgr.action = 'Rejected';
                         currentMgr.respondedAt = new Date();
                         currentMgr.remarks = changeRemarks || `Rejected by ${currentMgr.managerName}`;
@@ -1297,6 +1217,9 @@ router.put('/:id', authMiddleware, async (req, res) => {
                             // If one manager rejects while the other is still pending, keep the overall request Pending!
                             updateData.status = 'Pending';
                             updateData._singleRejectionRemarks = `${currentMgr.managerName} recorded rejection. Request remains Pending awaiting other manager decision.`;
+                            updateData._wasAlreadyRejected = wasAlreadyRejected;
+                            updateData._partialRejectionManagerName = currentMgr.managerName;
+                            updateData._partialRejectionRemarks = currentMgr.remarks;
                         }
                         updateData.managerApprovalResponses = responses;
                     } else {
@@ -1314,7 +1237,13 @@ router.put('/:id', authMiddleware, async (req, res) => {
         }
 
         const singleRejectionRemarks = updateData._singleRejectionRemarks || '';
+        const wasAlreadyRejected = Boolean(updateData._wasAlreadyRejected);
+        const partialRejectionManagerName = updateData._partialRejectionManagerName || '';
+        const partialRejectionRemarks = updateData._partialRejectionRemarks || '';
         delete updateData._singleRejectionRemarks;
+        delete updateData._wasAlreadyRejected;
+        delete updateData._partialRejectionManagerName;
+        delete updateData._partialRejectionRemarks;
 
         // Handle other field updates (for employee editing their own request).
         // employeeId from the form is Employee._id — resolve to User._id (or Employee._id if no User).
@@ -1513,61 +1442,20 @@ router.put('/:id', authMiddleware, async (req, res) => {
         invalidateLeaveListCache();
         await syncEmployeeVacationStatus(updatedRequest);
 
-        if (updateData.status === 'HOD Approved' || updateData.status === 'Approved' || updateData.status === 'Rejected') {
-            if (isAdminLeave) {
-                if (updateData.status === 'Approved') {
-                    sendAdminLeaveApprovedEmail(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
-                        manager: req.user,
-                        remarks: auditRemarks,
-                        transporter: getLeaveTransporter(),
-                    }).catch(e => console.error('[AdminLeave] Approved email error:', e?.message || e));
-                } else if (updateData.status === 'Rejected') {
-                    sendAdminLeaveRejectedEmail(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
-                        manager: req.user,
-                        remarks: auditRemarks,
-                        transporter: getLeaveTransporter(),
-                    }).catch(e => console.error('[AdminLeave] Rejected email error:', e?.message || e));
-                }
-            } else {
-                sendLeaveStatusToEmployee(updatedRequest, updateData.status)
-                    .then(() => console.log('[Leave] Employee status email sent'))
-                    .catch(e => console.error('[Leave] Employee status email error:', e));
-            }
-
-            // Always notify the employee when leave request is approved
-            if (updateData.status === 'Approved') {
-                sendLeaveApprovalConfirmationToEmployee(updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest, {
-                    manager: req.user,
-                    remarks: auditRemarks,
-                    transporter: getLeaveTransporter(),
-                }).catch(e => console.error('[Leave] Employee approval confirmation email error:', e?.message || e));
-
-                // Notify HR (hr@sonashi.ae) & Admin that leave has been approved and is ready for HR review
-                const transporter = getLeaveTransporter();
-                if (transporter) {
-                    const approverName = updatedRequest.approvalDecision?.decidedBy || actorName(req.user);
-                    sendAdminHrNotification({
-                        leave: updatedRequest.toObject ? updatedRequest.toObject() : updatedRequest,
-                        managerName: approverName,
-                        action: 'Approved',
-                        overallStatus: 'Approved',
-                        remarks: auditRemarks,
-                        transporter,
-                        sender: `"Sonashi HRMS" <${process.env.EMAIL_USER}>`,
-                    }).catch(e => console.error('[LeaveWorkflow] HR approval email error:', e?.message || e));
-                }
-            }
-
-            const io = req.app.get('io');
-            notifyLeaveStatusChange(io, updatedRequest, updateData.status, req.user.role)
-                .catch((e) => console.error('[Leave] Status notification error:', e));
-        } else if (updateData.managerApprovalResponses && auditRemarks && auditRemarks.includes('recorded rejection')) {
-            const io = req.app.get('io');
-            if (io) {
-                notifyLeaveStatusChange(io, updatedRequest, 'Pending (1 Rejection)', req.user.username || req.user.role)
-                    .catch((e) => console.error('[Leave] Status notification error:', e));
-            }
-        }
+            await dispatchLeaveUpdateEmails(updatedRequest, {
+                status: updateData.status,
+                isAdminLeave,
+                actorUser: req.user,
+                actorName: actorName(req.user),
+                auditRemarks,
+                singleRejectionRemarks,
+                wasAlreadyRejected,
+                partialRejectionManagerName,
+                partialRejectionRemarks,
+                io: req.app.get('io'),
+                transporter: getLeaveTransporter(),
+                sendEmployeeStatusFn: sendLeaveStatusToEmployee,
+            });
 
         res.json(updatedRequest);
     } catch (error) {
