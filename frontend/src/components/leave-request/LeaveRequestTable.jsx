@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import styles from "./LeaveRequestTable.module.css";
 import plus from "../../assets/dashboard/plus.svg";
 import leaveRequestService from "../../services/LeaveRequestService";
@@ -30,6 +30,7 @@ import {
 } from "../../hooks/usePersistedListPage";
 import { calculateLeaveDays } from "../../utils/leaveCalculator";
 import { LEAVE_STATUS_FILTERS } from "../../utils/cardNavigation";
+import { teamEmployeeProfilePath } from "../../utils/leaveRequestEnhancements";
 
 const EditIcon = () => (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
@@ -62,6 +63,8 @@ function LeaveRequestTable({ onUpdate, filterRequest }) {
     const [isLoading, setIsLoading] = useState(true);
     const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
     const [searchParams, setSearchParams] = useSearchParams();
+    const location = useLocation();
+    const leaveReturnPath = `${location.pathname}${location.search || ""}`;
     // Default view: every Pending request across all years; a card link may pass ?status=
     const [activeFilter, setActiveFilter] = useState(() => {
         const fromUrl = searchParams.get("status");
@@ -772,7 +775,22 @@ function LeaveRequestTable({ onUpdate, filterRequest }) {
                                 <td>
                                     <div className={styles.employeeInfo}>
                                         <div className={styles.employeeName}>
-                                            {req.employeeName || req.employee?.username || 'Unknown'}
+                                            {(() => {
+                                                const displayName = req.employeeName || req.employee?.username || 'Unknown';
+                                                const profilePath = teamEmployeeProfilePath(req);
+                                                if (!profilePath) return displayName;
+                                                return (
+                                                    <Link
+                                                        to={profilePath}
+                                                        state={{ from: leaveReturnPath }}
+                                                        className={styles.employeeNameLink}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        title="Open employee profile in Team Management"
+                                                    >
+                                                        {displayName}
+                                                    </Link>
+                                                );
+                                            })()}
                                         </div>
                                         {(req.employeeId || req.linkedEmployeeCode) && (
                                             <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px" }}>
@@ -1044,8 +1062,24 @@ function LeaveRequestTable({ onUpdate, filterRequest }) {
                             Confirm {approvalAction.type === 'approve' ? 'Approval' : 'Rejection'}
                         </h2>
                         <p style={{ color: "#64748b", fontSize: "14px", marginBottom: "24px", lineHeight: "1.6" }}>
-                            Are you sure you want to <strong>{approvalAction.type}</strong> the leave request for 
-                            <strong> {approvalAction.request.employeeName || approvalAction.request.employee?.username}</strong>?
+                            Are you sure you want to <strong>{approvalAction.type}</strong> the leave request for{' '}
+                            {(() => {
+                                const displayName = approvalAction.request.employeeName || approvalAction.request.employee?.username || 'Unknown';
+                                const profilePath = teamEmployeeProfilePath(approvalAction.request);
+                                return profilePath ? (
+                                    <Link
+                                        to={profilePath}
+                                        state={{ from: leaveReturnPath }}
+                                        onClick={() => setIsApprovalModalOpen(false)}
+                                        style={{ fontWeight: 700, color: "#0f172a", textDecoration: "none" }}
+                                        title="Open employee profile in Team Management"
+                                    >
+                                        {displayName}
+                                    </Link>
+                                ) : (
+                                    <strong>{displayName}</strong>
+                                );
+                            })()}?
                         </p>
 
                         <div style={{ 
@@ -1122,7 +1156,24 @@ function LeaveRequestTable({ onUpdate, filterRequest }) {
                             Revert Leave Request
                         </h2>
                         <p style={{ color: "#64748b", fontSize: "14px", marginBottom: "16px", lineHeight: "1.6" }}>
-                            Revert the approved leave for <strong>{revertModal.request.employeeName || revertModal.request.employee?.username}</strong>?
+                            Revert the approved leave for{' '}
+                            {(() => {
+                                const displayName = revertModal.request.employeeName || revertModal.request.employee?.username || 'Unknown';
+                                const profilePath = teamEmployeeProfilePath(revertModal.request);
+                                return profilePath ? (
+                                    <Link
+                                        to={profilePath}
+                                        state={{ from: leaveReturnPath }}
+                                        onClick={() => setRevertModal(null)}
+                                        style={{ fontWeight: 700, color: "#0f172a", textDecoration: "none" }}
+                                        title="Open employee profile in Team Management"
+                                    >
+                                        {displayName}
+                                    </Link>
+                                ) : (
+                                    <strong>{displayName}</strong>
+                                );
+                            })()}?
                             The leave balance will be credited back because this leave has not started yet.
                         </p>
                         <div style={{

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import EmployeeService from "../../services/EmployeeService";
 import {
     calculateLeaveBalance,
@@ -14,6 +15,7 @@ import {
     getEffectiveVacationStatus,
 } from "../../utils/yetToGoHelpers";
 import { saveAs } from "file-saver";
+import { teamEmployeeProfilePath } from "../../utils/leaveRequestEnhancements";
 import "./LeaveForm.css"; // Reusing the shared clean modal styles
 
 const formatDisplayDate = (value) => {
@@ -24,6 +26,8 @@ const formatDisplayDate = (value) => {
 };
 
 function LeaveApplicationFormModal({ isOpen, onClose, leaveRequest, allLeaveRequests, onEditLeave, canEdit = false }) {
+    const location = useLocation();
+    const leaveReturnPath = `${location.pathname}${location.search || ""}`;
     const [employeeDetails, setEmployeeDetails] = useState({});
     const [employeeLeaveHistory, setEmployeeLeaveHistory] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -105,6 +109,9 @@ function LeaveApplicationFormModal({ isOpen, onClose, leaveRequest, allLeaveRequ
     const employee = Object.keys(employeeDetails).length
         ? employeeDetails
         : (leaveRequest.employeeMaster || leaveRequest.employee || {});
+    const resolvedEmployeeDetails = Object.keys(employeeDetails).length ? employeeDetails : null;
+    const employeeProfilePath = teamEmployeeProfilePath(leaveRequest, resolvedEmployeeDetails);
+    const displayEmployeeName = employee.employeeName || leaveRequest.employeeName || "Unknown";
     // Full history for this employee only — never the year-filtered Leave Management table.
     const balanceLeaveSource = Array.isArray(employeeLeaveHistory) ? employeeLeaveHistory : [];
     const employeeLeaveRecords = filterLeavesForEmployee(employee, balanceLeaveSource);
@@ -187,7 +194,20 @@ function LeaveApplicationFormModal({ isOpen, onClose, leaveRequest, allLeaveRequ
                     <div>
                         <h2 className="leave-modal-title">Employee Leave Overview</h2>
                         <p style={{ margin: "4px 0 0", fontSize: "14px", color: "#64748b" }}>
-                            Detailed leave records and balance for <strong>{employee.employeeName || leaveRequest.employeeName}</strong>
+                            Detailed leave records and balance for{' '}
+                            {employeeProfilePath ? (
+                                <Link
+                                    to={employeeProfilePath}
+                                    state={{ from: leaveReturnPath }}
+                                    onClick={() => onClose?.()}
+                                    style={{ fontWeight: 700, color: "#0f172a", textDecoration: "none" }}
+                                    title="Open employee profile in Team Management"
+                                >
+                                    {displayEmployeeName}
+                                </Link>
+                            ) : (
+                                <strong>{displayEmployeeName}</strong>
+                            )}
                         </p>
                     </div>
                     <button className="leave-modal-close" onClick={onClose}>&times;</button>
@@ -209,9 +229,21 @@ function LeaveApplicationFormModal({ isOpen, onClose, leaveRequest, allLeaveRequ
                     }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", marginBottom: "16px" }}>
                             <div>
-                                <div style={{ fontSize: "18px", fontWeight: 800, color: "#0f172a" }}>
-                                    {employee.employeeName || leaveRequest.employeeName || "Unknown"}
-                                </div>
+                                {employeeProfilePath ? (
+                                    <Link
+                                        to={employeeProfilePath}
+                                        state={{ from: leaveReturnPath }}
+                                        onClick={() => onClose?.()}
+                                        style={{ fontSize: "18px", fontWeight: 800, color: "#0f172a", textDecoration: "none" }}
+                                        title="Open employee profile in Team Management"
+                                    >
+                                        {displayEmployeeName}
+                                    </Link>
+                                ) : (
+                                    <div style={{ fontSize: "18px", fontWeight: 800, color: "#0f172a" }}>
+                                        {displayEmployeeName}
+                                    </div>
+                                )}
                                 <div style={{ fontSize: "13px", color: "#64748b", marginTop: "2px" }}>
                                     {employee.employeeId || leaveRequest.employeeId || leaveRequest.linkedEmployeeCode || "—"}
                                 </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import "../DateInput.css";
 import { useDateBaselines } from "../../utils/dateFieldReset";
 import { useToast } from "../../context/ToastContext";
@@ -23,9 +24,12 @@ import { DEPARTMENT_OPTIONS_DEFAULT } from "../../constants/employeeDropdownOpti
 import OptionService from "../../services/OptionService";
 import calendarIcon from "../../assets/dashboard/calendar.svg";
 import ApprovalManagerSelect from "./ApprovalManagerSelect";
+import { teamEmployeeProfilePath } from "../../utils/leaveRequestEnhancements";
 import "./LeaveForm.css"; // Using new clean grid styles
 
 function EditLeaveRequestModal({ isOpen, onClose, onSubmit, leaveRequest, allLeaveRequests }) {
+    const location = useLocation();
+    const leaveReturnPath = `${location.pathname}${location.search || ""}`;
     const { showToast } = useToast();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [userRole, setUserRole] = useState("");
@@ -1046,7 +1050,26 @@ function EditLeaveRequestModal({ isOpen, onClose, onSubmit, leaveRequest, allLea
                     {selectedEmp || formData.employeeName ? (
                         <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
                             <div style={{ background: "#fff", padding: "24px", borderRadius: "16px", border: "1px solid #e2e8f0" }}>
-                                <h3 style={{ fontSize: "16px", fontWeight: "700", marginBottom: "20px", color: "#0f172a" }}>Employee Leave Summary</h3>
+                                {(() => {
+                                    const empProfilePath = teamEmployeeProfilePath(targetLeave, selectedEmp);
+                                    const empDisplayName = selectedEmp?.employeeName || formData.employeeName;
+                                    return (
+                                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", marginBottom: "20px", flexWrap: "wrap" }}>
+                                            <h3 style={{ fontSize: "16px", fontWeight: "700", margin: 0, color: "#0f172a" }}>Employee Leave Summary</h3>
+                                            {empProfilePath && empDisplayName && (
+                                                <Link
+                                                    to={empProfilePath}
+                                                    state={{ from: leaveReturnPath }}
+                                                    onClick={() => onClose?.()}
+                                                    style={{ fontSize: "13px", fontWeight: "600", color: "#1d4ed8", textDecoration: "none" }}
+                                                    title="Open employee profile in Team Management"
+                                                >
+                                                    {empDisplayName}
+                                                </Link>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
                                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(100px, 1fr))", gap: "12px" }}>
                                     <div style={{ padding: "12px", background: "#f0fdf4", borderRadius: "12px", border: "1px solid #bbf7d0", textAlign: "center" }}>
                                         <div style={{ fontSize: "10px", color: "#166534", fontWeight: "700", textTransform: "uppercase", marginBottom: "4px" }}>Entitlement</div>

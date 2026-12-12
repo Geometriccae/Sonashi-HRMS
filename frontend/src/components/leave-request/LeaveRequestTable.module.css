@@ -233,6 +233,19 @@
     color: #111827;
 }
 
+.employeeNameLink {
+    font-weight: 600;
+    color: #111827;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.employeeNameLink:hover {
+    color: #007aff;
+    text-decoration: underline;
+}
+
 .statusChip {
     padding: 4px 12px;
     border-radius: 100px;

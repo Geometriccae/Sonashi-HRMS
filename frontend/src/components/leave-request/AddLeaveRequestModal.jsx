@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import "../DateInput.css";
 import { useDateBaselines } from "../../utils/dateFieldReset";
 import { useToast } from "../../context/ToastContext";
 import leaveRequestService from "../../services/LeaveRequestService";
 import EmployeeService from "../../services/EmployeeService";
+import UserService from "../../services/UserService";
 import InputField from "../InputField";
 import Dropdown from "../DropDown";
 import DatePickerModal from "../DatePickerModal";
@@ -12,11 +14,16 @@ import Select from "react-select";
 import { OFFICIAL_HOLIDAYS_2026 } from "../../utils/leaveHolidays";
 import calendarIcon from "../../assets/dashboard/calendar.svg";
 import {
-    calculateLeaveBalance,
     calculateLeaveDays,
     getApprovedLeavesForEmployee,
 } from "../../utils/leaveCalculator";
 import { fetchEmployeeLeaveHistory } from "../../utils/fetchEmployeeLeaveHistory";
+import {
+    buildLeaveBalancePreview,
+    findLoggedInEmployeeRecord,
+    formatDayUnitLabel,
+    teamEmployeeProfilePath,
+} from "../../utils/leaveRequestEnhancements";
 import { formatExperienceLabel } from "../../utils/yetToGoHelpers";
 import { buildLeaveHistoryYears, leaveBelongsToHistoryYear } from "../../utils/yearOptions";
 import { DEPARTMENT_OPTIONS_DEFAULT } from "../../constants/employeeDropdownOptions";
@@ -31,6 +38,8 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [employees, setEmployees] = useState([]);
     const [employeeLeaveHistory, setEmployeeLeaveHistory] = useState([]);
+    const [isLoadingBalance, setIsLoadingBalance] = useState(false);
+    const [meProfile, setMeProfile] = useState(null);
     const [userRole, setUserRole] = useState("");
     const [error, setError] = useState("");
     const [loggedInUser, setLoggedInUser] = useState({ id: "", username: "" });
@@ -83,15 +92,25 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
             const r = String(localStorage.getItem("role") || "").toLowerCase();
             const isM = r === "admin" || r === "hr";
 
+            if (!isM && !initialEmployeeId) {
+                UserService.getMe()
+                    .then((meData) => setMeProfile(meData || null))
+                    .catch(() => setMeProfile(null));
+            } else {
+                setMeProfile(null);
+            }
+
             const targetEmpId = initialEmployeeId || (isM ? "" : (localStorage.getItem("userId") || ""));
             const targetEmp = targetEmpId ? employees.find(e => String(e._id) === String(targetEmpId)) : null;
 
             setFormData({
-                employeeId: targetEmpId,
+                employeeId: targetEmp ? targetEmp._id : targetEmpId,
                 employeeName: targetEmp ? (targetEmp.employeeName || targetEmp.name || "") : (isM ? "" : (localStorage.getItem("username") || "")),
                 company: "Sonashi",
                 department: targetEmp?.department || "",
                 reportingManager: targetEmp?.reportingManager || "",
+                approvalManagers: ["Kailash", "Mahesh"],
+                approvalManager: "Kailash",
                 leaveType: "Personal Leave",
                 startDate: "",
                 endDate: "",
@@ -104,15 +123,19 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
             setBaselines({ start: "", end: "" });
         } else {
             setEmployeeLeaveHistory([]);
+            setMeProfile(null);
+            setIsLoadingBalance(false);
         }
     }, [isOpen]);
 
     useEffect(() => {
         if (!isOpen || !formData.employeeId || !/^[a-fA-F0-9]{24}$/.test(String(formData.employeeId))) {
             if (!formData.employeeId) setEmployeeLeaveHistory([]);
+            setIsLoadingBalance(false);
             return;
         }
         let cancelled = false;
+        setIsLoadingBalance(true);
         (async () => {
             try {
                 const rows = await fetchEmployeeLeaveHistory(formData.employeeId);
@@ -120,6 +143,8 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
             } catch (err) {
                 console.error("Failed to load employee leave history", err);
                 if (!cancelled) setEmployeeLeaveHistory([]);
+            } finally {
+                if (!cancelled) setIsLoadingBalance(false);
             }
         })();
         return () => {
@@ -339,15 +364,16 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
         }
     };
 
-    // Update form data for regular users once employees are loaded
+    // Update form data for regular users once employees (and /me) are loaded
     useEffect(() => {
         if (isOpen && employees.length > 0) {
             const r = String(userRole || "").toLowerCase();
             const isM = r === "admin" || r === "hr";
 
             if (initialEmployeeId || !isM) {
-                const targetId = initialEmployeeId || localStorage.getItem("userId") || "";
-                const me = employees.find(e => String(e._id) === String(targetId) || String(e.employeeId) === String(targetId));
+                const me = initialEmployeeId
+                    ? employees.find(e => String(e._id) === String(initialEmployeeId) || String(e.employeeId) === String(initialEmployeeId))
+                    : findLoggedInEmployeeRecord(employees, meProfile, localStorage.getItem("userId") || "");
 
                 if (me) {
                     setFormData(prev => ({
@@ -361,7 +387,7 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                 }
             }
         }
-    }, [isOpen, employees, userRole, initialEmployeeId]);
+    }, [isOpen, employees, userRole, initialEmployeeId, meProfile]);
 
     const fetchEmployees = async () => {
         try {
@@ -538,7 +564,20 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
     const selectedEmp = employees.find(e => e._id === formData.employeeId);
     // Full leave history for this employee only — never the year-filtered Leave Management table.
     const balanceLeaveSource = Array.isArray(employeeLeaveHistory) ? employeeLeaveHistory : [];
-    const leaveStats = selectedEmp ? calculateLeaveBalance(selectedEmp, balanceLeaveSource, formData.startDate || new Date()) : { entitlement: 0, totalTaken: 0, balance: 0 };
+    const balancePreview = buildLeaveBalancePreview(selectedEmp, balanceLeaveSource, {
+        startDate: formData.startDate,
+        endDate: formData.endDate,
+        fallbackMeBalance: !isManager && !initialEmployeeId ? meProfile?.leaveBalance : null,
+        fallbackMeEntitlement: !isManager && !initialEmployeeId ? meProfile?.leaveEntitlement : null,
+        fallbackMeTaken: !isManager && !initialEmployeeId ? meProfile?.leaveDaysTaken : null,
+    });
+    const leaveStats = balancePreview.stats || {
+        entitlement: balancePreview.entitlement,
+        totalTaken: balancePreview.totalTaken,
+        balance: balancePreview.availableBalance ?? 0,
+        expiredDays: 0,
+    };
+    const selectedEmpProfilePath = teamEmployeeProfilePath(selectedEmp);
     const employeeLeaves = selectedEmp
         ? getApprovedLeavesForEmployee(selectedEmp, balanceLeaveSource)
         : [];
@@ -699,6 +738,38 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                                 )}
                             </div>
 
+                            {leaveEntitlementType === 'New Leave' && (selectedEmp || (!isManager && (balancePreview.hasBalance || isLoadingBalance))) && (
+                                <div className="full-width" data-testid="current-leave-balance-banner">
+                                    <div style={{
+                                        background: "#eff6ff",
+                                        border: "1px solid #bfdbfe",
+                                        padding: "12px 16px",
+                                        borderRadius: "10px",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "space-between",
+                                        flexWrap: "wrap",
+                                        gap: "12px"
+                                    }}>
+                                        <div>
+                                            <div style={{ fontSize: "12px", fontWeight: "700", color: "#1e40af", textTransform: "uppercase", letterSpacing: "0.02em" }}>
+                                                Current Available Leave Balance
+                                            </div>
+                                            <div style={{ fontSize: "12px", color: "#475569", marginTop: "2px" }}>
+                                                {isLoadingBalance
+                                                    ? "Loading latest leave balance..."
+                                                    : `Entitlement: ${formatDayUnitLabel(balancePreview.entitlement)} • Approved Taken: ${formatDayUnitLabel(balancePreview.totalTaken)}`}
+                                            </div>
+                                        </div>
+                                        <div style={{ fontSize: "18px", fontWeight: "800", color: (balancePreview.availableBalance ?? 0) <= 0 ? "#dc2626" : "#1d4ed8" }}>
+                                            {isLoadingBalance && !balancePreview.hasBalance
+                                                ? "..."
+                                                : formatDayUnitLabel(balancePreview.availableBalance ?? 0)}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
                             <div className="full-width">
                                 <div className="form-row">
                                     <Dropdown
@@ -817,6 +888,7 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                                             display: "flex",
                                             alignItems: "center",
                                             justifyContent: "space-between",
+                                            flexWrap: "wrap",
                                             gap: "12px"
                                         }}>
                                             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -826,18 +898,27 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                                                     <line x1="8" y1="2" x2="8" y2="6"></line>
                                                     <line x1="3" y1="10" x2="21" y2="10"></line>
                                                 </svg>
-                                                <span style={{ fontSize: "14px", fontWeight: "700", color: "#0369a1" }}>Selected Leave Duration:</span>
+                                                <span style={{ fontSize: "14px", fontWeight: "700", color: "#0369a1" }}>Leave Balance Preview:</span>
                                             </div>
-                                            <div style={{ display: "flex", gap: "16px" }}>
+                                            <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
                                                 <div style={{ textAlign: "right" }}>
-                                                    <div style={{ fontSize: "11px", color: "#0369a1", fontWeight: "600", textTransform: "uppercase" }}>Calendar Days</div>
-                                                    <div style={{ fontSize: "16px", fontWeight: "800", color: "#0284c7" }}>{daysCount.calendarDays} {daysCount.calendarDays === 1 ? "Day" : "Days"}</div>
+                                                    <div style={{ fontSize: "11px", color: "#0369a1", fontWeight: "600", textTransform: "uppercase" }}>Current Available</div>
+                                                    <div style={{ fontSize: "16px", fontWeight: "800", color: "#0284c7" }}>
+                                                        {formatDayUnitLabel(balancePreview.availableBalance ?? 0)}
+                                                    </div>
                                                 </div>
                                                 <div style={{ borderLeft: "1px solid #bae6fd" }} />
                                                 <div style={{ textAlign: "right" }}>
-                                                    <div style={{ fontSize: "11px", color: "#0369a1", fontWeight: "600", textTransform: "uppercase" }}>Leave Balance</div>
+                                                    <div style={{ fontSize: "11px", color: "#0369a1", fontWeight: "600", textTransform: "uppercase" }}>Requested Leave</div>
                                                     <div style={{ fontSize: "16px", fontWeight: "800", color: "#0284c7" }}>
-                                                        {leaveStats.balance - daysCount.calendarDays} {(leaveStats.balance - daysCount.calendarDays) === 1 ? "Day" : "Days"}
+                                                        {formatDayUnitLabel(balancePreview.requestedDays ?? daysCount.calendarDays)}
+                                                    </div>
+                                                </div>
+                                                <div style={{ borderLeft: "1px solid #bae6fd" }} />
+                                                <div style={{ textAlign: "right" }}>
+                                                    <div style={{ fontSize: "11px", color: "#0369a1", fontWeight: "600", textTransform: "uppercase" }}>Remaining After Request</div>
+                                                    <div style={{ fontSize: "16px", fontWeight: "800", color: (balancePreview.remainingBalance ?? 0) < 0 ? "#dc2626" : "#0284c7" }}>
+                                                        {formatDayUnitLabel(balancePreview.remainingBalance ?? (leaveStats.balance - (balancePreview.requestedDays ?? daysCount.calendarDays)))}
                                                     </div>
                                                 </div>
                                             </div>
@@ -937,7 +1018,19 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                         <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
                             {leaveEntitlementType === 'New Leave' && (
                                 <div style={{ background: "#fff", padding: "24px", borderRadius: "16px", border: "1px solid #e2e8f0" }}>
-                                    <h3 style={{ fontSize: "16px", fontWeight: "700", marginBottom: "20px", color: "#0f172a" }}>Employee Leave Summary</h3>
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", marginBottom: "20px", flexWrap: "wrap" }}>
+                                        <h3 style={{ fontSize: "16px", fontWeight: "700", margin: 0, color: "#0f172a" }}>Employee Leave Summary</h3>
+                                        {selectedEmpProfilePath && (
+                                            <Link
+                                                to={selectedEmpProfilePath}
+                                                onClick={() => onClose?.()}
+                                                style={{ fontSize: "13px", fontWeight: "600", color: "#1d4ed8", textDecoration: "none" }}
+                                                title="Open employee profile in Team Management"
+                                            >
+                                                {selectedEmp.employeeName}
+                                            </Link>
+                                        )}
+                                    </div>
                                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(100px, 1fr))", gap: "12px" }}>
                                         <div style={{ padding: "12px", background: "#f0fdf4", borderRadius: "12px", border: "1px solid #bbf7d0", textAlign: "center" }}>
                                             <div style={{ fontSize: "10px", color: "#166534", fontWeight: "700", textTransform: "uppercase", marginBottom: "4px" }}>Entitlement</div>
