@@ -44,17 +44,20 @@ export const dateKey = (value) => {
   return `${y}-${m}-${day}`;
 };
 
-const laterDay = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
-const earlierDay = (a, b) => (!a ? b : !b ? a : a < b ? a : b);
+export const laterDay = (a, b) => (!a ? b : !b ? a : a > b ? a : b);
+export const earlierDay = (a, b) => (!a ? b : !b ? a : a < b ? a : b);
 
 const normalizeName = (name) =>
   String(name || "").toLowerCase().replace(/[\s_.-]+/g, "").trim();
 
-const leaveMatchesEmployee = (leave, employee) => {
+export const leaveMatchesEmployee = (leave, employee) => {
   if (!leave || !employee) return false;
   const empMongo = String(employee._id || "");
-  const empCode = String(employee.employeeId || "");
+  const empCode = String(employee.employeeId || "").toLowerCase();
   const empName = normalizeName(employee.employeeName);
+
+  const recordId = String(leave.employeeRecordId?._id || leave.employeeRecordId || "");
+  if (empMongo && recordId && recordId === empMongo) return true;
 
   const populated = leave.employee;
   if (populated) {
@@ -66,8 +69,10 @@ const leaveMatchesEmployee = (leave, employee) => {
     }
   }
 
-  if (leave.employeeId && (String(leave.employeeId) === empCode || String(leave.employeeId) === empMongo)) {
-    return true;
+  if (leave.employeeId) {
+    const rid = String(leave.employeeId).toLowerCase();
+    if (empMongo && rid === empMongo.toLowerCase()) return true;
+    if (empCode && rid === empCode) return true;
   }
   const leaveName = normalizeName(leave.employeeName || "");
   return Boolean(empName && leaveName && leaveName === empName);
@@ -116,7 +121,7 @@ const getPayrollExitDate = (employee) => {
   return toDayStart(employee?.lastWorkingDay) || toDayStart(employee?.noticePeriodEndDate);
 };
 
-const getEmploymentWindow = (employee, monthStart, monthEnd) => {
+export const getEmploymentWindow = (employee, monthStart, monthEnd) => {
   const join = toDayStart(employee?.doj);
   const last = getPayrollExitDate(employee);
   if (join && join > monthEnd) return null;

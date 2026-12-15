@@ -252,6 +252,66 @@ function LeaveApplicationFormModal({ isOpen, onClose, leaveRequest, allLeaveRequ
                         </div>
                     </div>
 
+                    {/* Approval Managers & Response History */}
+                    {((Array.isArray(leaveRequest.managerApprovalResponses) && leaveRequest.managerApprovalResponses.length > 0) || (Array.isArray(leaveRequest.approvalManagers) && leaveRequest.approvalManagers.length > 0)) && (
+                        <div style={{
+                            background: "#fff",
+                            padding: "20px",
+                            borderRadius: "12px",
+                            border: "1px solid #e2e8f0",
+                            marginBottom: "20px",
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                        }}>
+                            <div style={{ fontSize: "15px", fontWeight: "700", color: "#0f172a", marginBottom: "12px" }}>
+                                Approval Managers & Response History
+                            </div>
+                            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                                {(leaveRequest.managerApprovalResponses && leaveRequest.managerApprovalResponses.length > 0
+                                    ? leaveRequest.managerApprovalResponses
+                                    : (leaveRequest.approvalManagers || []).map(m => ({ managerName: m, managerEmail: m, action: 'Pending' }))
+                                ).map((mgr, idx) => (
+                                    <div key={idx} style={{
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        alignItems: "center",
+                                        padding: "10px 14px",
+                                        borderRadius: "8px",
+                                        background: mgr.action === 'Approved' ? "#f0fdf4" : (mgr.action === 'Rejected' ? "#fef2f2" : "#f8fafc"),
+                                        border: `1px solid ${mgr.action === 'Approved' ? '#bbf7d0' : (mgr.action === 'Rejected' ? '#fecaca' : '#e2e8f0')}`,
+                                    }}>
+                                        <div>
+                                            <div style={{ fontWeight: "600", fontSize: "14px", color: "#1e293b" }}>
+                                                {mgr.managerName || mgr.managerEmail} {mgr.managerEmail && mgr.managerName !== mgr.managerEmail ? <span style={{ fontSize: "12px", color: "#64748b", fontWeight: "normal" }}>({mgr.managerEmail})</span> : null}
+                                            </div>
+                                            {mgr.remarks && (
+                                                <div style={{ fontSize: "12px", color: "#475569", marginTop: "2px" }}>
+                                                    Remarks: {mgr.remarks}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div style={{ textAlign: "right" }}>
+                                            <span style={{
+                                                padding: "4px 10px",
+                                                borderRadius: "6px",
+                                                fontSize: "12px",
+                                                fontWeight: "700",
+                                                background: mgr.action === 'Approved' ? "#16a34a" : (mgr.action === 'Rejected' ? "#dc2626" : (mgr.action === 'Closed' ? "#64748b" : "#f59e0b")),
+                                                color: "#fff"
+                                            }}>
+                                                {mgr.action}
+                                            </span>
+                                            {mgr.respondedAt && (
+                                                <div style={{ fontSize: "11px", color: "#94a3b8", marginTop: "3px" }}>
+                                                    {new Date(mgr.respondedAt).toLocaleDateString("en-GB")} {new Date(mgr.respondedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Summary Metrics — same centralized leaveCalculator as Admin */}
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "16px", marginBottom: "24px" }}>
                         <div style={{ background: "#fff", padding: "20px", borderRadius: "12px", border: "1px solid #e2e8f0", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>

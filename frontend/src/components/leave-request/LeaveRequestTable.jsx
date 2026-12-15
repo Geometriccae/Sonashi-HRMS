@@ -810,6 +810,16 @@ function LeaveRequestTable({ onUpdate, filterRequest }) {
                                             <span className={`${styles.statusChip} ${styles[req.status.toLowerCase().replace(' ', '_')]}`}>
                                                 {req.status === "Cancelled" ? "Reverted" : req.status}
                                             </span>
+                                            {req.status === 'Pending' && req.managerApprovalResponses?.some(r => r.action === 'Rejected') && (
+                                                <div style={{ fontSize: "10px", color: "#dc2626", fontWeight: "600", marginTop: "2px" }}>
+                                                    1 Rejection Recorded
+                                                </div>
+                                            )}
+                                            {req.status === 'Approved' && req.approvalDecision?.decidedBy && (
+                                                <div style={{ fontSize: "10px", color: "#16a34a", fontWeight: "600", marginTop: "2px" }}>
+                                                    by {req.approvalDecision.decidedBy}
+                                                </div>
+                                            )}
                                         </td>
                                     </>
                                 ) : (
@@ -834,6 +844,16 @@ function LeaveRequestTable({ onUpdate, filterRequest }) {
                                             <span className={`${styles.statusChip} ${styles[req.status.toLowerCase().replace(' ', '_')]}`}>
                                                 {req.status === "Cancelled" ? "Reverted" : req.status}
                                             </span>
+                                            {req.status === 'Pending' && req.managerApprovalResponses?.some(r => r.action === 'Rejected') && (
+                                                <div style={{ fontSize: "10px", color: "#dc2626", fontWeight: "600", marginTop: "2px" }}>
+                                                    1 Rejection Recorded
+                                                </div>
+                                            )}
+                                            {req.status === 'Approved' && req.approvalDecision?.decidedBy && (
+                                                <div style={{ fontSize: "10px", color: "#16a34a", fontWeight: "600", marginTop: "2px" }}>
+                                                    by {req.approvalDecision.decidedBy}
+                                                </div>
+                                            )}
                                         </td>
                                     </>
                                 )}

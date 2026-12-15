@@ -39,9 +39,6 @@ export const fmtDate = (d) => {
  * @returns {string}
  */
 export const displayLastWorkingDay = (item) => {
-  if (item?.vacationStatus === "Vacation Pending" || item?.vacationStatus === "Yet to Go") {
-    return "—";
-  }
   return fmtDate(item?.lastWorkingDay);
 };
 

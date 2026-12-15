@@ -35,10 +35,14 @@ export const PAYSLIP_EMPLOYEE_ROWS = [
   ],
   [
     ["Department", "department"],
-    ["Payable Days", "payableDays"],
+    ["Total Working Days", "totalWorkingDays"],
   ],
   [
     ["Email ID", "emailId"],
+    ["Payable Days", "payableDays"],
+  ],
+  [
+    ["", ""],
     ["Present Days", "presentDays"],
   ],
 ];
@@ -53,6 +57,7 @@ export const dayCountText = (value) => {
 export const payslipEmployeeFallback = (slip) => ({
   empId: slip.employeeId || slip.empId || "",
   employeeName: slip.employeeName || "",
+  totalWorkingDays: dayCountText(slip.totalWorkingDays),
   payableDays: dayCountText(slip.payableDays),
   presentDays: dayCountText(slip.presentDays),
   department: slip.department || "",
@@ -316,7 +321,8 @@ export async function buildPayslipPdfDoc(slip, slipEmployeeDetails = null) {
     { label: "Date of Joining:", value: employeeDetails.doj || slip.dateOfJoining || "" },
     { label: "Designation:", value: employeeDetails.designation || slip.designation || "" },
     { label: "Department:", value: employeeDetails.department || slip.department || "" },
-    { label: "Email ID:", value: employeeDetails.emailId || slip.emailId || "" },
+    { label: "Email ID:", value: isPlaceholderEmployeeEmail(employeeDetails.emailId) ? (isPlaceholderEmployeeEmail(slip.emailId) ? "" : String(slip.emailId).trim()) : employeeDetails.emailId },
+    { label: "", value: "" },
   ];
 
   const rightFields = [
@@ -324,8 +330,9 @@ export async function buildPayslipPdfDoc(slip, slipEmployeeDetails = null) {
     { label: "Bank Acc No:", value: employeeDetails.bankAccNo || slip.bankAccNo || "" },
     { label: "IBAN No:", value: employeeDetails.ibanNumber || slip.ibanNumber || "" },
     { label: "Emirates ID:", value: employeeDetails.emiratesId || slip.emiratesId || "" },
-    { label: "Payable Days:", value: dayCountText(employeeDetails.payableDays || slip.payableDays) || "0" },
-    { label: "Present Days:", value: dayCountText(employeeDetails.presentDays || slip.presentDays) || "0" },
+    { label: "Total Working Days:", value: dayCountText(employeeDetails.totalWorkingDays ?? slip.totalWorkingDays) || "0" },
+    { label: "Payable Days:", value: dayCountText(employeeDetails.payableDays ?? slip.payableDays) || "0" },
+    { label: "Present Days:", value: dayCountText(employeeDetails.presentDays ?? slip.presentDays) || "0" },
   ];
 
   const leftLabelX = 57.8;
@@ -333,24 +340,29 @@ export async function buildPayslipPdfDoc(slip, slipEmployeeDetails = null) {
   const leftMaxW = midX - leftValueX - 6;
 
   const rightLabelX = 303.6;
-  const rightValueX = 378.0;
+  const rightValueX = 398.0;
   const rightMaxW = rightX - rightValueX - 6;
 
-  const employeeRowYs = [168.0, 182.0, 195.5, 209.5, 223.5, 237.0];
+  const employeeRowYs = [165.0, 177.5, 190.0, 202.5, 215.0, 227.5, 240.0];
 
   employeeRowYs.forEach((y, i) => {
     // Left Column
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(9.5);
-    doc.setTextColor(0, 0, 0);
-    doc.text(leftFields[i].label, leftLabelX, y);
-    drawFittedText(doc, leftFields[i].value, leftValueX, leftMaxW, y);
+    if (leftFields[i] && leftFields[i].label) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9.0);
+      doc.setTextColor(0, 0, 0);
+      doc.text(leftFields[i].label, leftLabelX, y);
+      drawFittedText(doc, leftFields[i].value, leftValueX, leftMaxW, y);
+    }
 
     // Right Column
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(9.5);
-    doc.text(rightFields[i].label, rightLabelX, y);
-    drawFittedText(doc, rightFields[i].value, rightValueX, rightMaxW, y);
+    if (rightFields[i] && rightFields[i].label) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9.0);
+      doc.setTextColor(0, 0, 0);
+      doc.text(rightFields[i].label, rightLabelX, y);
+      drawFittedText(doc, rightFields[i].value, rightValueX, rightMaxW, y);
+    }
   });
 
   // Divider 2: Horizontal line between Employee Details and Table Header

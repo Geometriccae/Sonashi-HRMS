@@ -2,6 +2,37 @@ const mongoose = require('mongoose');
 
 const CHANGE_STATUSES = ['Created', 'Modified', 'Cancelled', 'Approved', 'Rejected', 'Error'];
 
+const managerApprovalResponseSchema = new mongoose.Schema({
+    managerEmail: {
+        type: String,
+        lowercase: true,
+        trim: true,
+        required: true
+    },
+    managerName: {
+        type: String,
+        trim: true,
+        default: ''
+    },
+    action: {
+        type: String,
+        enum: ['Pending', 'Approved', 'Rejected', 'Closed'],
+        default: 'Pending'
+    },
+    respondedAt: {
+        type: Date,
+        default: null
+    },
+    remarks: {
+        type: String,
+        default: ''
+    },
+    actionToken: {
+        type: String,
+        default: ''
+    }
+}, { _id: false });
+
 const statusChangeEntrySchema = new mongoose.Schema({
     changeStatus: {
         type: String,
@@ -72,6 +103,21 @@ const leaveRequestSchema = new mongoose.Schema({
     approvalManagers: {
         type: [String],
         default: []
+    },
+    managerApprovalResponses: {
+        type: [managerApprovalResponseSchema],
+        default: []
+    },
+    approvalDecision: {
+        finalStatus: { type: String, default: 'Pending' },
+        decidedBy: { type: String, default: '' },
+        decidedByEmail: { type: String, default: '' },
+        decidedAt: { type: Date, default: null },
+        remarks: { type: String, default: '' }
+    },
+    lastApprovalReminderAt: {
+        type: Date,
+        default: null
     },
     approvalReminderSentDays: {
         type: [Number],

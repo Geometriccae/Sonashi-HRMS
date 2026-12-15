@@ -9,6 +9,11 @@
 /** Sonashi company employer bank routing code (SCR Column C) — 9 digits */
 const EMPLOYER_BANK_ROUTING_CODE = "600310101";
 
+const {
+  isSalarySlipEligibleForMonth,
+  ON_VACATION_EXCLUDED_REASON,
+} = require("./salarySlipEligibility");
+
 const pad = (value, len) => String(value ?? "").padStart(len, "0");
 
 const digitsOnly = (value) => String(value ?? "").replace(/\D/g, "");
@@ -189,7 +194,7 @@ const validateBankAccount = (account) => {
 /**
  * Build EDR rows + skip list from employees for a pay period.
  */
-const buildEdrPayload = (employees, year, month) => {
+const buildEdrPayload = (employees, year, month, options = {}) => {
   const { start, end, days } = periodDates(year, month);
   const daysField = pad(days, 4);
   const edrLines = [];
@@ -197,6 +202,8 @@ const buildEdrPayload = (employees, year, month) => {
   const includedEmployees = [];
   const skipped = [];
   let totalSalary = 0;
+
+  const { attendanceRecords = [], leaveRequests = [] } = options || {};
 
   employees.forEach((emp) => {
     const empidRaw = getPersonId(emp);
@@ -206,6 +213,38 @@ const buildEdrPayload = (employees, year, month) => {
     const fixed = getPayableAmount(emp);
     const variable =
       emp.customVariableAmount != null ? Number(emp.customVariableAmount) : 0;
+
+    if (emp.payrollExcludedReason) {
+      skipped.push({
+        staffId: emp.employeeId || "",
+        empName: emp.employeeName || "",
+        empId: empid,
+        agentCode: agent,
+        reason: emp.payrollExcludedReason,
+      });
+      return;
+    }
+
+    const eligibility = isSalarySlipEligibleForMonth({
+      employee: emp,
+      month,
+      year,
+      attendanceRecords,
+      leaveRequests,
+    });
+    if (!eligibility.eligible) {
+      skipped.push({
+        staffId: emp.employeeId || "",
+        empName: emp.employeeName || "",
+        empId: empid,
+        agentCode: agent,
+        reason:
+          eligibility.leaveCoverage === "full_month"
+            ? ON_VACATION_EXCLUDED_REASON
+            : (eligibility.reason || ON_VACATION_EXCLUDED_REASON),
+      });
+      return;
+    }
 
     const reasons = [];
     const empErr = validateEmpId(empid, emp.employeeName, emp.employeeId);
@@ -317,6 +356,8 @@ const generateSifContent = ({
   month,
   now = new Date(),
   isIndividual = false,
+  attendanceRecords = [],
+  leaveRequests = [],
 }) => {
   const safeEmployerId = digitsOnly(employerId);
   const employerErr = validateEmployerId(safeEmployerId);
@@ -333,7 +374,8 @@ const generateSifContent = ({
   const { edrLines, edrRecords, includedEmployees, skipped, totalSalary } = buildEdrPayload(
     employees,
     year,
-    month
+    month,
+    { attendanceRecords, leaveRequests }
   );
 
   if (edrLines.length === 0) {

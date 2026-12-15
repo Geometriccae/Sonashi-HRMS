@@ -154,25 +154,20 @@ describe("Pending Leave Card for Authorized User Dashboard", () => {
   });
 
   describe("4. Dashboard Cards Composition Logic", () => {
-    const buildDashboardCards = (userRole, counts) => {
-      const isAuthUser = isAuthorizeUser(userRole);
+    const buildDashboardCards = (_userRole, counts) => {
       return [
         { label: "Total Employees", value: counts.total, path: teamManagementPath("All") },
         { label: "Active Employees", value: counts.active, path: teamManagementPath("Active") },
         { label: "Inactive Employees", value: counts.inactive, path: teamManagementPath("Inactive") },
-        ...(isAuthUser
-          ? [
-              {
-                label: "Pending Leave",
-                value: counts.pendingLeave != null ? counts.pendingLeave : "--",
-                color: "#f97316",
-                sub: "Requires approval",
-                alert: Boolean(counts.pendingLeave && counts.pendingLeave > 0),
-                tooltip: "Leave requests pending approval. Click to view in Leave Management.",
-                path: leaveManagementPath({ status: "Pending", year: "All" }),
-              },
-            ]
-          : []),
+        {
+          label: "Pending Leave",
+          value: counts.pendingLeave != null ? counts.pendingLeave : "--",
+          color: "#f97316",
+          sub: "Requires approval",
+          alert: Boolean(counts.pendingLeave && counts.pendingLeave > 0),
+          tooltip: "Leave requests pending approval. Click to view in Leave Management.",
+          path: leaveManagementPath({ status: "Pending", year: "All" }),
+        },
         { label: "On vacation", value: counts.onVacation, path: annualVacationsPath("onVacation") },
         { label: "Yet to go", value: counts.upcomingVacation, path: annualVacationsPath("yetToGo") },
         { label: "Returned back from vacation", value: counts.vacationReturn, path: annualVacationsPath("returned") },
@@ -193,51 +188,17 @@ describe("Pending Leave Card for Authorized User Dashboard", () => {
       pendingLeave: 6,
     };
 
-    test("Authorized User dashboard includes the Pending Leave card with correct count and path", () => {
-      const cards = buildDashboardCards("authorize_user", sampleCounts);
-
-      const pendingCard = cards.find((c) => c.label === "Pending Leave");
-      expect(pendingCard).toBeDefined();
-      expect(pendingCard.value).toBe(6);
-      expect(pendingCard.color).toBe("#f97316");
-      expect(pendingCard.path).toBe("/leave-requests?status=Pending&year=All&page=1");
-      expect(pendingCard.alert).toBe(true);
-      expect(cards).toHaveLength(9);
-    });
-
-    test("Admin dashboard does NOT include the Pending Leave card", () => {
-      const cards = buildDashboardCards("admin", sampleCounts);
-      const pendingCard = cards.find((c) => c.label === "Pending Leave");
-      expect(pendingCard).toBeUndefined();
-      expect(cards).toHaveLength(8);
-    });
-
-    test("HR dashboard does NOT include the Pending Leave card", () => {
-      const cards = buildDashboardCards("hr", sampleCounts);
-      const pendingCard = cards.find((c) => c.label === "Pending Leave");
-      expect(pendingCard).toBeUndefined();
-      expect(cards).toHaveLength(8);
-    });
-
-    test("HOD dashboard does NOT include the Pending Leave card", () => {
-      const cards = buildDashboardCards("hod", sampleCounts);
-      const pendingCard = cards.find((c) => c.label === "Pending Leave");
-      expect(pendingCard).toBeUndefined();
-      expect(cards).toHaveLength(8);
-    });
-
-    test("Viewer dashboard does NOT include the Pending Leave card", () => {
-      const cards = buildDashboardCards("viewer", sampleCounts);
-      const pendingCard = cards.find((c) => c.label === "Pending Leave");
-      expect(pendingCard).toBeUndefined();
-      expect(cards).toHaveLength(8);
-    });
-
-    test("Employee / standard user dashboard does NOT include the Pending Leave card", () => {
-      const cards = buildDashboardCards("employee", sampleCounts);
-      const pendingCard = cards.find((c) => c.label === "Pending Leave");
-      expect(pendingCard).toBeUndefined();
-      expect(cards).toHaveLength(8);
+    test("Authorized User, Admin, HR, HOD, and Viewer dashboards include the Pending Leave card with correct count and path", () => {
+      ["authorize_user", "admin", "hr", "hod", "viewer"].forEach((role) => {
+        const cards = buildDashboardCards(role, sampleCounts);
+        const pendingCard = cards.find((c) => c.label === "Pending Leave");
+        expect(pendingCard).toBeDefined();
+        expect(pendingCard.value).toBe(6);
+        expect(pendingCard.color).toBe("#f97316");
+        expect(pendingCard.path).toBe("/leave-requests?status=Pending&year=All&page=1");
+        expect(pendingCard.alert).toBe(true);
+        expect(cards).toHaveLength(9);
+      });
     });
 
     test("Pending Leave card handles zero count and sets alert to false", () => {

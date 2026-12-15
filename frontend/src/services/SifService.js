@@ -199,7 +199,11 @@ class SifService {
   }
 
   async exportExcel(month, year) {
-    const res = await fetch(`${this.baseURL}/export/excel-data`, {
+    const params = new URLSearchParams();
+    if (month) params.set("month", String(month));
+    if (year) params.set("year", String(year));
+    const qs = params.toString();
+    const res = await fetch(`${this.baseURL}/export/excel-data${qs ? `?${qs}` : ""}`, {
       headers: this.getAuthHeaders(),
     });
     if (!res.ok) {

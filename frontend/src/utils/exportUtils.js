@@ -1,3 +1,5 @@
+import { displayEmployeeEmail } from "./employeeEmailDisplay";
+
 /**
  * Export utility functions for various data formats
  */
@@ -83,7 +85,7 @@ export const exportEmployeeBasicInfo = (employeeData) => {
   const data = [{
     'Employee ID': employeeData.employeeId || 'Not provided',
     'Employee Name': employeeData.employeeName || 'Not provided',
-    'Email ID': employeeData.emailId || 'Not provided',
+    'Email ID': displayEmployeeEmail(employeeData.emailId, 'Not provided'),
     'Mobile Number': employeeData.mobile || 'Not provided',
     'Person Code': employeeData.workPermitNo || 'Not provided',
     'Designation': employeeData.designation || 'Not provided',

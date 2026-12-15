@@ -4,6 +4,8 @@ const XLSX = require("xlsx");
 const authMiddleware = require("../middleware/authMiddleware");
 const { blockViewerWrites } = require("../middleware/permissionsMiddleware");
 const Employee = require("../models/Employee");
+const Attendance = require("../models/Attendance");
+const LeaveRequest = require("../models/LeaveRequest");
 const CompanyDocument = require("../models/CompanyDocument");
 const CompanySifSettings = require("../models/CompanySifSettings");
 const SalaryImportBatch = require("../models/SalaryImportBatch");
@@ -42,6 +44,9 @@ const {
   isEmployerId,
 } = require("../utils/sifCompanyMapping");
 const { matchSlipsToEmployees } = require("../utils/sifSalaryReportRows");
+const { getPayrollPeriod } = require("../utils/payrollPayableDays");
+const { isSalarySlipEligibleForMonth } = require("../utils/salarySlipEligibility");
+const { applyEffectiveVacationStatuses } = require("../utils/vacationStatusFromDates");
 
 const router = express.Router();
 const upload = multer({
@@ -107,12 +112,37 @@ function isAllEmployersSelection(value) {
   return raw === "ALL" || raw === "*";
 }
 
+async function loadPeriodEligibilityContext(month, year) {
+  const period = getPayrollPeriod(month, year);
+  if (!period) return { attendanceRecords: [], leaveRequests: [] };
+  const monthEndInclusive = new Date(period.end);
+  monthEndInclusive.setHours(23, 59, 59, 999);
+  const [attendanceRecords, leaveRequests] = await Promise.all([
+    Attendance.find({
+      date: { $gte: period.start, $lte: monthEndInclusive },
+    }).lean(),
+    LeaveRequest.find({
+      status: { $in: ["Approved", "HOD Approved"] },
+      $or: [
+        { startDate: { $lte: monthEndInclusive }, endDate: { $gte: period.start } },
+        { travellingDate: { $lte: monthEndInclusive }, endDate: { $gte: period.start } },
+      ],
+    })
+      .populate("employee", "employeeId username emailId")
+      .lean(),
+  ]);
+  return { attendanceRecords, leaveRequests };
+}
+
 /**
  * One combined payroll dataset across every employer: same payslip matching
  * and EDR rules as a single-company export, with grand totals for viewing.
  */
 async function buildAllCompaniesExport(settings, month, year) {
-  const employees = await loadEmployeesWithSifMappings();
+  const [employees, eligibilityCtx] = await Promise.all([
+    loadEmployeesWithSifMappings(),
+    loadPeriodEligibilityContext(month, year),
+  ]);
   const byEmployer = new Map();
   const unassigned = [];
 
@@ -152,6 +182,8 @@ async function buildAllCompaniesExport(settings, month, year) {
       year,
       month,
       isIndividual: false,
+      attendanceRecords: eligibilityCtx.attendanceRecords,
+      leaveRequests: eligibilityCtx.leaveRequests,
     });
 
     if (result.error) {
@@ -221,11 +253,15 @@ async function loadActiveEmployees() {
  * matching company record's configured Employer ID. This is also used by audit.
  */
 async function loadEmployeesWithSifMappings() {
-  const [employees, companyEmployerMap] = await Promise.all([
+  const [employees, companyEmployerMap, approvedLeaves] = await Promise.all([
     loadActiveEmployees(),
     loadCompanyEmployerMap(),
+    LeaveRequest.find({ status: { $in: ["Approved", "HOD Approved"] } })
+      .populate("employee", "employeeId username emailId")
+      .lean(),
   ]);
-  return employees.map((employee) =>
+  const liveEmployees = applyEffectiveVacationStatuses(employees, approvedLeaves);
+  return liveEmployees.map((employee) =>
     applyCompanyEmployerMapping(employee, companyEmployerMap)
   );
 }
@@ -720,6 +756,7 @@ router.get("/export/sif", authMiddleware, async (req, res) => {
     const effectiveRoutingCode = resolveExportAgentRouting(settings, employerId);
 
     matched = await attachPayslipNetSalaries(matched, parsed.month, parsed.year);
+    const eligibilityCtx = await loadPeriodEligibilityContext(parsed.month, parsed.year);
 
     const result = generateSifContent({
       employees: matched,
@@ -728,6 +765,8 @@ router.get("/export/sif", authMiddleware, async (req, res) => {
       year: parsed.year,
       month: parsed.month,
       isIndividual,
+      attendanceRecords: eligibilityCtx.attendanceRecords,
+      leaveRequests: eligibilityCtx.leaveRequests,
     });
 
     if (result.error) {
@@ -880,6 +919,7 @@ router.get("/export/pdf", authMiddleware, async (req, res) => {
     const effectiveRoutingCode = resolveExportAgentRouting(settings, employerId);
 
     matched = await attachPayslipNetSalaries(matched, parsed.month, parsed.year);
+    const eligibilityCtx = await loadPeriodEligibilityContext(parsed.month, parsed.year);
 
     const sifResult = generateSifContent({
       employees: matched,
@@ -888,13 +928,16 @@ router.get("/export/pdf", authMiddleware, async (req, res) => {
       year: parsed.year,
       month: parsed.month,
       isIndividual,
+      attendanceRecords: eligibilityCtx.attendanceRecords,
+      leaveRequests: eligibilityCtx.leaveRequests,
     });
 
-    if (sifResult.error) {
+    const selectedSkipped = sifResult.skipped || [];
+    if (sifResult.error && selectedSkipped.length === 0) {
       return res.status(400).json({
         message: sifResult.error,
-        skipped: sifResult.skipped || [],
-        excludedByCompany: excluded.length,
+        skipped: [],
+        excludedByCompany: 0,
       });
     }
 
@@ -920,18 +963,12 @@ router.get("/export/pdf", authMiddleware, async (req, res) => {
       year: parsed.year,
       month: parsed.month,
       isIndividual,
-      skipped: [
-        ...(sifResult.skipped || []),
-        ...excluded.map((row) => ({
-          staffId: row.staffId,
-          empName: row.empName,
-          empId: row.empId || "",
-          reason: row.reason,
-        })),
-      ],
+      skipped: selectedSkipped,
       excludedByCompany: 0,
-      fileRef: sifResult.fileRef,
-      fileName: sifResult.fileName,
+      fileRef: sifResult.fileRef || "",
+      fileName: sifResult.fileName || "",
+      attendanceRecords: eligibilityCtx.attendanceRecords,
+      leaveRequests: eligibilityCtx.leaveRequests,
     });
 
     const pdfFileName = isIndividual && matched[0]
@@ -940,8 +977,8 @@ router.get("/export/pdf", authMiddleware, async (req, res) => {
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename="${pdfFileName}"`);
-    res.setHeader("X-SIF-Edr-Count", String(sifResult.edrCount));
-    res.setHeader("X-SIF-Total", String(sifResult.totalSalary));
+    res.setHeader("X-SIF-Edr-Count", String(sifResult.edrCount || 0));
+    res.setHeader("X-SIF-Total", String(sifResult.totalSalary || 0));
     res.setHeader("X-SIF-Is-Individual", isIndividual ? "true" : "false");
     res.send(pdfBuffer);
   } catch (err) {
@@ -999,6 +1036,7 @@ router.get("/export/sif/preview", authMiddleware, async (req, res) => {
     const effectiveRoutingCode = resolveExportAgentRouting(settings, employerId);
 
     matched = await attachPayslipNetSalaries(matched, parsed.month, parsed.year);
+    const eligibilityCtx = await loadPeriodEligibilityContext(parsed.month, parsed.year);
 
     const result = generateSifContent({
       employees: matched,
@@ -1007,6 +1045,8 @@ router.get("/export/sif/preview", authMiddleware, async (req, res) => {
       year: parsed.year,
       month: parsed.month,
       isIndividual,
+      attendanceRecords: eligibilityCtx.attendanceRecords,
+      leaveRequests: eligibilityCtx.leaveRequests,
     });
 
     res.json({
@@ -1017,7 +1057,7 @@ router.get("/export/sif/preview", authMiddleware, async (req, res) => {
       agentCode: isIndividual && matched[0] ? getAgentCode(matched[0]) : undefined,
       edrCount: result.edrCount || 0,
       totalSalary: result.totalSalary || 0,
-      skipped: [...(result.skipped || []), ...excluded],
+      skipped: result.skipped || [],
       excludedByCompany: excluded.length,
       matchedCount: matched.length,
       fileName: result.fileName || null,
@@ -1092,11 +1132,26 @@ router.get("/export/excel", authMiddleware, async (req, res) => {
   try {
     const settings = await getOrCreateSettings();
     const selectedEmployerId = digitsOnly(req.query.employerId);
-    let employees = await loadEmployeesWithSifMappings();
-    if (selectedEmployerId) {
+    const excelMonth = Number(req.query.month) || (new Date().getMonth() + 1);
+    const excelYear = Number(req.query.year) || new Date().getFullYear();
+    const [allMapped, eligibilityCtx] = await Promise.all([
+      loadEmployeesWithSifMappings(),
+      loadPeriodEligibilityContext(excelMonth, excelYear),
+    ]);
+    let employees = allMapped;
+    if (selectedEmployerId && !isAllEmployersSelection(req.query.employerId)) {
       const { matched } = filterEmployeesForEmployer(employees, selectedEmployerId);
       employees = matched;
     }
+    employees = employees.filter((emp) =>
+      isSalarySlipEligibleForMonth({
+        employee: emp,
+        month: excelMonth,
+        year: excelYear,
+        attendanceRecords: eligibilityCtx.attendanceRecords,
+        leaveRequests: eligibilityCtx.leaveRequests,
+      }).eligible
+    );
     const rows = employees.map((e) => employeeToExcelRow(e));
 
     const sheetData = [excelHeaders, ...rows.map((r) => excelHeaders.map((h) => r[h]))];
@@ -1137,11 +1192,26 @@ router.get("/export/excel-data", authMiddleware, async (req, res) => {
   try {
     const settings = await getOrCreateSettings();
     const selectedEmployerId = digitsOnly(req.query.employerId);
-    let employees = await loadEmployeesWithSifMappings();
-    if (selectedEmployerId) {
+    const excelMonth = Number(req.query.month) || (new Date().getMonth() + 1);
+    const excelYear = Number(req.query.year) || new Date().getFullYear();
+    const [allMapped, eligibilityCtx] = await Promise.all([
+      loadEmployeesWithSifMappings(),
+      loadPeriodEligibilityContext(excelMonth, excelYear),
+    ]);
+    let employees = allMapped;
+    if (selectedEmployerId && !isAllEmployersSelection(req.query.employerId)) {
       const { matched } = filterEmployeesForEmployer(employees, selectedEmployerId);
       employees = matched;
     }
+    employees = employees.filter((emp) =>
+      isSalarySlipEligibleForMonth({
+        employee: emp,
+        month: excelMonth,
+        year: excelYear,
+        attendanceRecords: eligibilityCtx.attendanceRecords,
+        leaveRequests: eligibilityCtx.leaveRequests,
+      }).eligible
+    );
     const rows = employees.map((e) => employeeToExcelRow(e));
     res.json({
       headers: excelHeaders,
@@ -1290,7 +1360,7 @@ router.get("/audit", authMiddleware, requireAdminOrHod, async (req, res) => {
         issues.push(`Employer ID / company code must be 13 digits (got ${employerId.length})`);
       }
       if (!empid || empid.length < 14 || empid.length > 15) {
-        issues.push("Missing/invalid Labour Card / Person Code");
+        issues.push("Missing/invalid Person Code");
       }
       if (!bank) issues.push("Missing IBAN / bank account");
       if (agentErr) issues.push(agentErr);

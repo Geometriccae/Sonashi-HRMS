@@ -3,7 +3,13 @@ const Employee = require('../models/Employee');
 const LeaveRequest = require('../models/LeaveRequest');
 const User = require('../models/User');
 const { workingStatusFilter } = require('../utils/employeeStatus');
-const { applyEffectiveVacationStatuses } = require('../utils/vacationStatusFromDates');
+const {
+  applyEffectiveVacationStatuses,
+  toCalendarDate,
+  leaveBelongsToEmployee,
+  getLeaveTravelStartDate,
+  getTripReturnDate,
+} = require('../utils/vacationStatusFromDates');
 
 const HR_NOTIFY_ROLES = ['admin', 'hr', 'viewer', 'hod'];
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -82,6 +88,54 @@ async function persistAndEmit(io, payload, options = {}) {
   }
 }
 
+/**
+ * Resolve the current trip's expected return date for an employee who is currently
+ * "On Vacation", ignoring stale returnDate / firstWorkingDay values left over from
+ * an earlier trip or before the employee's DOJ / current travellingDate.
+ */
+function resolveOnVacationExpectedReturn(emp, approvedLeaves, today) {
+  const empLeaves = (Array.isArray(approvedLeaves) ? approvedLeaves : [])
+    .filter((l) => leaveBelongsToEmployee(l, emp));
+
+  const empTravel = toCalendarDate(emp.travellingDate);
+  const activeLeave =
+    empLeaves.find((l) => {
+      const start = getLeaveTravelStartDate(l);
+      const end = getTripReturnDate(l);
+      if (empTravel && start && start.getTime() === empTravel.getTime()) return true;
+      return start && start <= today && (!end || end >= today);
+    }) ||
+    empLeaves
+      .filter((l) => {
+        const start = getLeaveTravelStartDate(l);
+        return start && start <= today;
+      })
+      .sort((a, b) => getLeaveTravelStartDate(b) - getLeaveTravelStartDate(a))[0] ||
+    null;
+
+  const tripStart = empTravel || (activeLeave ? getLeaveTravelStartDate(activeLeave) : null);
+  const doj = toCalendarDate(emp.doj);
+
+  const pickValidDate = (...candidates) => {
+    for (const candidate of candidates) {
+      const d = toCalendarDate(candidate);
+      if (!d) continue;
+      if (doj && d < doj) continue;
+      if (tripStart && d < tripStart) continue;
+      return candidate;
+    }
+    return null;
+  };
+
+  return pickValidDate(
+    emp.leaveEndDate,
+    activeLeave?.endDate,
+    activeLeave?.returnDate,
+    emp.returnDate,
+    emp.firstWorkingDay
+  );
+}
+
 async function getHrAlerts() {
   const alerts = [];
   const today = new Date();
@@ -158,10 +212,11 @@ async function getHrAlerts() {
     }
 
     if (emp.vacationStatus === 'On Vacation') {
-      const returnInfo = emp.firstWorkingDay
-        ? ` Expected return: ${formatDate(emp.firstWorkingDay)}.`
+      const expectedReturn = resolveOnVacationExpectedReturn(emp, approvedLeaves, today);
+      const returnInfo = expectedReturn
+        ? ` Expected return: ${formatDate(expectedReturn)}.`
         : '';
-      const overdue = emp.firstWorkingDay && getDiffDays(emp.firstWorkingDay, today) < 0;
+      const overdue = Boolean(expectedReturn && getDiffDays(expectedReturn, today) < 0);
       alerts.push(makeAlert({
         id: `on-vacation-${empId}-${todayStr}`,
         type: overdue ? 'vacation-overdue' : 'on-vacation',
@@ -308,6 +363,7 @@ async function runDailyHrAlerts(io) {
 module.exports = {
   HR_NOTIFY_ROLES,
   getHrAlerts,
+  resolveOnVacationExpectedReturn,
   persistAndEmit,
   notifyLeaveSubmitted,
   notifyLeaveStatusChange,

@@ -42,6 +42,8 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
         reportingManager: "",
         approvalManagers: [],
         approvalManager: "",
+        approvalManagers: ["Kailash", "Mahesh"],
+        approvalManager: "Kailash",
         leaveType: "Personal Leave",
         startDate: "",
         endDate: "",
@@ -265,6 +267,18 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                 _id: opt._id,
             }));
             setDynamicApprovalManagerOptions(mapped);
+            const defaultOpts = [
+                { value: "Kailash", label: "Kailash (kailash@sonashi.ae)" },
+                { value: "Mahesh", label: "Mahesh (mahesh@sonashi.ae)" },
+            ];
+            const existingVals = new Set(mapped.map(m => String(m.value).toLowerCase()));
+            const combined = [...mapped];
+            for (const d of defaultOpts) {
+                if (!existingVals.has(d.value.toLowerCase()) && !excludedSet.has(d.value.toLowerCase())) {
+                    combined.unshift(d);
+                }
+            }
+            setDynamicApprovalManagerOptions(combined);
         } catch (error) {
             console.error("Error fetching approval manager options:", error);
         }
@@ -504,6 +518,8 @@ function AddLeaveRequestModal({ isOpen, onClose, onSubmit, allLeaveRequests, ini
                 reportingManager: isAdmin || isHR ? "" : (me ? me.reportingManager : ""),
                 approvalManagers: [],
                 approvalManager: "",
+                approvalManagers: ["Kailash", "Mahesh"],
+                approvalManager: "Kailash",
                 leaveType: "Personal Leave",
                 startDate: "",
                 endDate: "",

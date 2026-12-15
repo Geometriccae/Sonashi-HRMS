@@ -11,6 +11,7 @@ import { formatAed } from '../../utils/currency';
 import leaveRequestService from '../../services/LeaveRequestService';
 import { computePayablePayrollDays, getPayrollPeriod, leaveDeductionAmount } from '../../utils/payrollPayableDays';
 import { isNonWorkingEmployeeStatus } from '../../utils/employeeStatusDisplay';
+import { isEmployeeExcludedByVacation } from '../../utils/salaryReportEligibility';
 
 const createInitialFormData = (month, year) => ({
     selectedEmployeeId: '',
@@ -303,6 +304,21 @@ function SalarySlipManualAddModal({ isOpen, onClose, onSuccess, month, year, exi
         const monthStr = formData.month.trim().toLowerCase();
         const yearStr = formData.year.toString().trim();
         const emailStr = formData.email.trim().toLowerCase();
+        const selectedEmp = employees.find((item) => item._id === formData.selectedEmployeeId);
+        if (
+            selectedEmp &&
+            isEmployeeExcludedByVacation(selectedEmp, {
+                leaveRequests,
+                month: formData.month,
+                year: formData.year,
+            })
+        ) {
+            showToast(
+                `${formData.employeeName || 'Selected employee'} is currently on vacation for ${formData.month} ${formData.year} and is excluded from salary processing.`,
+                'error'
+            );
+            return;
+        }
 
         setIsLoading(true);
         try {
@@ -368,7 +384,15 @@ function SalarySlipManualAddModal({ isOpen, onClose, onSuccess, month, year, exi
                                     label="Employee Name *"
                                     placeholder={isLoadingEmployees ? 'Loading employees...' : 'Search Name or ID...'}
                                     value={formData.selectedEmployeeId}
-                                    options={employees.map((employee) => ({
+                                    options={employees
+                                        .filter((employee) =>
+                                            !isEmployeeExcludedByVacation(employee, {
+                                                leaveRequests,
+                                                month: formData.month,
+                                                year: formData.year,
+                                            })
+                                        )
+                                        .map((employee) => ({
                                         label: `${employee.employeeName} (${employee.employeeId || 'No ID'})`,
                                         value: employee._id,
                                         employeeId: employee.employeeId || '',

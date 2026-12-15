@@ -84,16 +84,16 @@ const fmt = (d) => {
 };
 
 const VACATION_TABS = [
-  { key: "onVacation", label: "On Vacation",  icon: <MdBeachAccess />,   color: "#3b82f6", bg: "linear-gradient(135deg,#dbeafe,#bfdbfe)", statusVal: "On Vacation",      subLabel: "Currently away",          description: "Employees currently on vacation" },
-  { key: "yetToGo",   label: "Yet to Go",     icon: <MdFlightTakeoff />, color: "#8b5cf6", bg: "linear-gradient(135deg,#ede9fe,#ddd6fe)", statusVal: "Vacation Pending",  subLabel: "Approved & pending", description: "Employees with approved or pending leave (any type) who are yet to travel" },
-  { key: "returned",  label: "Returned Back", icon: <MdFlightLand />,    color: "#10b981", bg: "linear-gradient(135deg,#d1fae5,#a7f3d0)", statusVal: "Vacation Approved", subLabel: "Last 6 months",            description: "Employees who returned from vacation in the last 6 months" },
+  { key: "onVacation", label: "On Vacation", icon: <MdBeachAccess />, color: "#3b82f6", bg: "linear-gradient(135deg,#dbeafe,#bfdbfe)", statusVal: "On Vacation", subLabel: "Currently away", description: "Employees currently on vacation" },
+  { key: "yetToGo", label: "Yet to Go", icon: <MdFlightTakeoff />, color: "#8b5cf6", bg: "linear-gradient(135deg,#ede9fe,#ddd6fe)", statusVal: "Vacation Pending", subLabel: "Approved & pending", description: "Employees with approved or pending leave (any type) who are yet to travel" },
+  { key: "returned", label: "Returned Back", icon: <MdFlightLand />, color: "#10b981", bg: "linear-gradient(135deg,#d1fae5,#a7f3d0)", statusVal: "Vacation Approved", subLabel: "Last 6 months", description: "Employees who returned from vacation in the last 6 months" },
 ];
 
 function StatusBadge({ status }) {
   const cfg = vacationStatusBadgeStyle(status);
   return (
-    <span style={{ display:"inline-flex", alignItems:"center", gap:5, padding:"4px 10px", borderRadius:999, background:cfg.bg, color:cfg.color, fontSize:12, fontWeight:700, border:`1px solid ${cfg.dot}30`, whiteSpace:"nowrap" }}>
-      <span style={{ width:7, height:7, borderRadius:"50%", background:cfg.dot, flexShrink:0 }} />
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 10px", borderRadius: 999, background: cfg.bg, color: cfg.color, fontSize: 12, fontWeight: 700, border: `1px solid ${cfg.dot}30`, whiteSpace: "nowrap" }}>
+      <span style={{ width: 7, height: 7, borderRadius: "50%", background: cfg.dot, flexShrink: 0 }} />
       {formatVacationStatus(status) || formatVacationStatus(VACATION_STATUS.ONSITE)}
     </span>
   );
@@ -215,10 +215,10 @@ function AnnualVacations() {
   const canReturn = canUpdateVacationReturn(userRole);
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [isLoading, setIsLoading]       = useState(true);
+  const [isLoading, setIsLoading] = useState(true);
   const [tableLoading, setTableLoading] = useState(false);
-  const [loadError, setLoadError]       = useState("");
-  const [counts, setCounts]             = useState({ onVacation: 0, yetToGo: 0, returned: 0 });
+  const [loadError, setLoadError] = useState("");
+  const [counts, setCounts] = useState({ onVacation: 0, yetToGo: 0, returned: 0 });
   const [filterOptions, setFilterOptions] = useState({
     departments: [], roles: [], offices: [], countries: [],
   });
@@ -251,12 +251,12 @@ function AnnualVacations() {
   }, [setSearchParams]);
 
   // Server-paginated tab rows (page 1 first — never load full history upfront)
-  const [tabList, setTabList]           = useState([]);
-  const [tabTotal, setTabTotal]         = useState(0);
-  const [page, setPage]                 = useState(1);
-  const [searchQuery, setSearchQuery]   = useState("");
+  const [tabList, setTabList] = useState([]);
+  const [tabTotal, setTabTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [sortConfig, setSortConfig]     = useState(() => getTabDefaultSort(activeTab));
+  const [sortConfig, setSortConfig] = useState(() => getTabDefaultSort(activeTab));
 
   useEffect(() => {
     setSortConfig(getTabDefaultSort(activeTab));
@@ -277,13 +277,13 @@ function AnnualVacations() {
   };
 
   // Filters — sent to vacation-tab API
-  const [filters, setFilters]           = useState(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [pendingFilters, setPendingFilters] = useState(DEFAULT_FILTERS);
-  const [filterOpen, setFilterOpen]     = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
 
-  const [editModal, setEditModal]       = useState(null);
+  const [editModal, setEditModal] = useState(null);
   const [editModalSaving, setEditModalSaving] = useState(false);
-  const [toast, setToast]               = useState(null);
+  const [toast, setToast] = useState(null);
 
   const showToast = (msg, type = "success") => {
     setToast({ msg, type });
@@ -542,16 +542,31 @@ function AnnualVacations() {
         head: [headers],
         body,
         theme: "grid",
-        styles: { fontSize: 7.5, cellPadding: 2.5, overflow: "linebreak", valign: "middle" },
+        showHead: "everyPage",
+        rowPageBreak: "avoid",
+        styles: { fontSize: 7.5, cellPadding: 2.2, overflow: "linebreak", valign: "middle", minCellHeight: 6 },
         headStyles: {
           fillColor: [22, 163, 74],
           textColor: [255, 255, 255],
           fontStyle: "bold",
           fontSize: 8,
+          halign: "center",
+          valign: "middle",
         },
         alternateRowStyles: { fillColor: [248, 250, 252] },
-        margin: { top: 25, bottom: 15, left: 10, right: 10 },
+        margin: { top: 18, bottom: 15, left: 10, right: 10 },
       });
+
+      const pageCount = doc.getNumberOfPages();
+      const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
+      for (let i = 1; i <= pageCount; i += 1) {
+        doc.setPage(i);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Page ${i} of ${pageCount}`, pageW - 10, pageH - 7, { align: "right" });
+      }
 
       const slug = (tab?.label || activeTab).replace(/\s+/g, "_");
       doc.save(`Annual_Vacations_${slug}_${new Date().toISOString().split("T")[0]}.pdf`);
@@ -562,12 +577,12 @@ function AnnualVacations() {
 
   const activePills = useMemo(() => {
     const pills = [];
-    if (filters.department)                        pills.push({ key:"department", label:`Dept: ${filters.department}` });
-    if (filters.role)                              pills.push({ key:"role",       label:`Role: ${filters.role}` });
-    if (filters.office)                            pills.push({ key:"office",     label:`Office: ${filters.office}` });
-    if (filters.country)                           pills.push({ key:"country",    label:`Country: ${filters.country}` });
-    if (filters.dojFrom || filters.dojTo)          pills.push({ key:"doj",        label:`DOJ: ${filters.dojFrom||"—"} → ${filters.dojTo||"—"}` });
-    if (filters.expMin !== "" || filters.expMax !== "") pills.push({ key:"exp",   label:`Exp: ${filters.expMin||"0"}–${filters.expMax||"∞"} yrs` });
+    if (filters.department) pills.push({ key: "department", label: `Dept: ${filters.department}` });
+    if (filters.role) pills.push({ key: "role", label: `Role: ${filters.role}` });
+    if (filters.office) pills.push({ key: "office", label: `Office: ${filters.office}` });
+    if (filters.country) pills.push({ key: "country", label: `Country: ${filters.country}` });
+    if (filters.dojFrom || filters.dojTo) pills.push({ key: "doj", label: `DOJ: ${filters.dojFrom || "—"} → ${filters.dojTo || "—"}` });
+    if (filters.expMin !== "" || filters.expMax !== "") pills.push({ key: "exp", label: `Exp: ${filters.expMin || "0"}–${filters.expMax || "∞"} yrs` });
     if (filters.vacationMonth || filters.vacationYear) {
       const monthLabel = MONTH_OPTIONS.find(m => m.value === filters.vacationMonth)?.label;
       const yearLabel = filters.vacationYear || String(new Date().getFullYear());
@@ -650,7 +665,11 @@ function AnnualVacations() {
       } else {
         const extra = {};
         if (newStatus !== "Onsite") {
-          if (dateValue) extra[fieldKey] = toDateInputValue(dateValue);
+          if (dateValue) {
+            extra[fieldKey] = toDateInputValue(dateValue);
+          } else if (fieldKey === "lastWorkingDay" && item?.lastWorkingDay) {
+            extra[fieldKey] = null;
+          }
           if (secondaryFieldKey && secondaryDateValue) {
             extra[secondaryFieldKey] = toDateInputValue(secondaryDateValue);
           }
@@ -684,7 +703,7 @@ function AnnualVacations() {
   };
 
   const getTabConfig = (tabKey) => VACATION_TABS.find(t => t.key === tabKey);
-  const wrapperStyle = { display:"flex", height:"100vh", overflow:"hidden", background:"#f8fafc" };
+  const wrapperStyle = { display: "flex", height: "100vh", overflow: "hidden", background: "#f8fafc" };
 
   return (
     <div style={wrapperStyle}>
@@ -708,7 +727,7 @@ function AnnualVacations() {
                   <FaFilter />
                   Filters
                   {activeFilterCount > 0 && <span className={styles.filterBadge}>{activeFilterCount}</span>}
-                  {filterOpen ? <FaChevronUp style={{fontSize:11}} /> : <FaChevronDown style={{fontSize:11}} />}
+                  {filterOpen ? <FaChevronUp style={{ fontSize: 11 }} /> : <FaChevronDown style={{ fontSize: 11 }} />}
                 </button>
                 <button className={styles.refreshBtn} onClick={fetchData} title="Refresh">
                   <FaSyncAlt className={isLoading ? styles.spinning : ""} />
@@ -851,14 +870,14 @@ function AnnualVacations() {
                       style={{ "--card-color": tab.color, "--card-bg": tab.bg }}
                       onClick={() => handleCardClick(tab.key)}
                     >
-                      <div className={styles.vacCardIcon} style={{ background:tab.bg, color:tab.color }}>{tab.icon}</div>
+                      <div className={styles.vacCardIcon} style={{ background: tab.bg, color: tab.color }}>{tab.icon}</div>
                       <div className={styles.vacCardBody}>
                         <div className={styles.vacCardCount}>{counts[tab.key]}</div>
                         <div className={styles.vacCardLabel}>{tab.label}</div>
                         <div className={styles.vacCardSub}>{tab.subLabel}</div>
                       </div>
                       <div className={styles.vacCardHint}>Click to view →</div>
-                      {activeTab === tab.key && <div className={styles.activeIndicator} style={{ background:tab.color }} />}
+                      {activeTab === tab.key && <div className={styles.activeIndicator} style={{ background: tab.color }} />}
                     </div>
                   ))}
                 </div>
@@ -868,7 +887,7 @@ function AnnualVacations() {
                   <div className={styles.detailSection}>
                     <div className={styles.detailHeader}>
                       <div className={styles.detailTitleRow}>
-                        <span className={styles.detailIcon} style={{ color:getTabConfig(activeTab)?.color, background:getTabConfig(activeTab)?.bg }}>
+                        <span className={styles.detailIcon} style={{ color: getTabConfig(activeTab)?.color, background: getTabConfig(activeTab)?.bg }}>
                           {getTabConfig(activeTab)?.icon}
                         </span>
                         <div>
@@ -917,10 +936,10 @@ function AnnualVacations() {
                       </div>
                     ) : filteredList.length === 0 ? (
                       <div className={styles.emptyState}>
-                        <span style={{fontSize:40}}>{getTabConfig(activeTab)?.icon}</span>
+                        <span style={{ fontSize: 40 }}>{getTabConfig(activeTab)?.icon}</span>
                         <p>No employees found{activeFilterCount > 0 ? " matching the active filters" : " for this category"}.</p>
                         {activeFilterCount > 0 && (
-                          <button className={styles.clearAllPills} style={{marginTop:8}} onClick={handleResetFilters}>Clear all filters</button>
+                          <button className={styles.clearAllPills} style={{ marginTop: 8 }} onClick={handleResetFilters}>Clear all filters</button>
                         )}
                       </div>
                     ) : (
@@ -969,7 +988,7 @@ function AnnualVacations() {
                           <tbody>
                             {filteredList.map((item, idx) => {
                               const empId = item._id || item.id;
-                              const vs    = item.vacationStatus || (activeTab === "onVacation" ? "On Vacation" : activeTab === "yetToGo" ? "Vacation Pending" : "Vacation Approved");
+                              const vs = item.vacationStatus || (activeTab === "onVacation" ? "On Vacation" : activeTab === "yetToGo" ? "Vacation Pending" : "Vacation Approved");
                               const expLabel = formatEmployeeMasterExperienceLabel(item);
                               return (
                                 <tr key={item._source === "leave" ? `leave-${item._id}` : (empId || idx)} className={styles.tableRow}
@@ -977,20 +996,20 @@ function AnnualVacations() {
                                   <td className={styles.tdNum}>{idx + 1}</td>
                                   <td>
                                     <div className={styles.empCell}>
-                                      <div className={styles.empAvatar} style={{ background:getTabConfig(activeTab)?.bg, color:getTabConfig(activeTab)?.color }}>
-                                        {(item.employeeName||item.name||"?")[0].toUpperCase()}
+                                      <div className={styles.empAvatar} style={{ background: getTabConfig(activeTab)?.bg, color: getTabConfig(activeTab)?.color }}>
+                                        {(item.employeeName || item.name || "?")[0].toUpperCase()}
                                       </div>
                                       <div className={styles.empNameWrap}>
-                                        <div className={styles.empName}>{item.employeeName||item.name||"N/A"}</div>
+                                        <div className={styles.empName}>{item.employeeName || item.name || "N/A"}</div>
                                         {item.role && <div className={styles.empRole}>{item.role}</div>}
                                       </div>
                                     </div>
                                   </td>
-                                  <td className={styles.tdMono}>{item.employeeId||"—"}</td>
-                                  <td>{item.department||"—"}</td>
-                                  <td>{item.role||"—"}</td>
-                                  <td>{item.office||"—"}</td>
-                                  <td>{item.nationality||"—"}</td>
+                                  <td className={styles.tdMono}>{item.employeeId || "—"}</td>
+                                  <td>{item.department || "—"}</td>
+                                  <td>{item.role || "—"}</td>
+                                  <td>{item.office || "—"}</td>
+                                  <td>{item.nationality || "—"}</td>
                                   <td className={styles.tdDate}>{fmt(item.doj)}</td>
                                   <td className={styles.tdCenter}>
                                     {expLabel
@@ -999,14 +1018,14 @@ function AnnualVacations() {
                                   </td>
 
                                   {activeTab === "onVacation" && <><td className={styles.tdDate}>{fmt(item.leaveEndDate || item.endDate)}</td><td className={styles.tdDate}>{fmt(item.travellingDate)}</td><td className={styles.tdDate}>{fmt(item.lastWorkingDay)}</td><td className={styles.tdCenter}>{displayDaysOfVacation(item)}</td><td className={styles.tdCenter}>{displayRemainingDays(item)}</td></>}
-                                  {activeTab === "yetToGo"   && <><td className={styles.tdDate}>{displayLastWorkingDay(item)}</td><td className={styles.tdDate}>{fmt(item.travellingDate)}</td><td className={styles.tdDate}>{fmt(item.leaveEndDate || item.endDate)}</td><td className={styles.tdCenter}>{displayDaysOfVacation(item)}</td></>}
-                                  {activeTab === "returned"  && <><td className={styles.tdDate}>{fmt(item.returnDate)}</td><td className={styles.tdDate}>{fmt(item.firstWorkingDay)}</td><td className={styles.tdDate}>{displayLastWorkingDay(item)}</td><td className={styles.tdCenter}>{displayTotalDays(item)}</td></>}
+                                  {activeTab === "yetToGo" && <><td className={styles.tdDate}>{displayLastWorkingDay(item)}</td><td className={styles.tdDate}>{fmt(item.travellingDate)}</td><td className={styles.tdDate}>{fmt(item.leaveEndDate || item.endDate)}</td><td className={styles.tdCenter}>{displayDaysOfVacation(item)}</td></>}
+                                  {activeTab === "returned" && <><td className={styles.tdDate}>{fmt(item.returnDate)}</td><td className={styles.tdDate}>{fmt(item.firstWorkingDay)}</td><td className={styles.tdDate}>{displayLastWorkingDay(item)}</td><td className={styles.tdCenter}>{displayTotalDays(item)}</td></>}
 
                                   <td onClick={e => e.stopPropagation()}>
                                     {canReturn && item._source === "employee" ? (
-                                      <div style={{ position:"relative", display:"inline-flex", alignItems:"center" }}>
+                                      <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
                                         <StatusBadge status={vs} />
-                                        <select style={{ position:"absolute", inset:0, opacity:0, cursor:"pointer", width:"100%", height:"100%" }}
+                                        <select style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer", width: "100%", height: "100%" }}
                                           value={vs} onChange={e => { e.stopPropagation(); handleStatusChange(item, e.target.value); }}>
                                           {VACATION_STATUS_EDIT_OPTIONS.map(opt => (
                                             <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -1079,70 +1098,70 @@ function AnnualVacations() {
       {/* ── Edit Modal ── */}
       {editModal && (
         <ModalPortal>
-        <div className={styles.modalBackdrop} onClick={() => setEditModal(null)}>
-          <div className={styles.modal} onClick={e => e.stopPropagation()}>
-            <div className={styles.modalAccent} />
-            <button className={styles.modalClose} onClick={() => setEditModal(null)}>×</button>
-            <div className={styles.modalAvatar}>
-              {(editModal.item.employeeName||editModal.item.name||"?")[0].toUpperCase()}
-            </div>
-            <h3 className={styles.modalTitle}>
-              {editModal.mode === "markReturn"
-                ? "Mark Returned from Vacation"
-                : editModal.mode === "date"
-                  ? `Update ${editModal.label}`
-                  : "Change Vacation Status"}
-            </h3>
-            <p className={styles.modalSub}>
-              for <strong>{editModal.item.employeeName||editModal.item.name}</strong>
-              {editModal.mode === "markReturn" ? " — select actual return date (early or extended)." : ""}
-            </p>
-            <div className={styles.modalField}>
-              <label className={styles.modalLabel}>Vacation Status</label>
-              <select className={styles.modalSelect} value={editModal.newStatus}
-                disabled={editModal.mode === "markReturn"}
-                onChange={e => {
-                  const ns = e.target.value;
-                  setEditModal(prev => ({
-                    ...buildEditModalState(prev.item, ns, prev.mode),
-                  }));
-                }}>
-                {VACATION_STATUS_EDIT_OPTIONS.map(opt => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </div>
-            {editModal.newStatus !== "Onsite" && (
-              <>
-                <div className={styles.modalField}>
-                  <label className={styles.modalLabel}>{editModal.label}</label>
-                  <DateInput className={styles.modalInput} value={editModal.dateValue}
-                    onChange={e => setEditModal(prev => ({ ...prev, dateValue:e.target.value }))} />
-                </div>
-                {editModal.secondaryFieldKey && (
+          <div className={styles.modalBackdrop} onClick={() => setEditModal(null)}>
+            <div className={styles.modal} onClick={e => e.stopPropagation()}>
+              <div className={styles.modalAccent} />
+              <button className={styles.modalClose} onClick={() => setEditModal(null)}>×</button>
+              <div className={styles.modalAvatar}>
+                {(editModal.item.employeeName || editModal.item.name || "?")[0].toUpperCase()}
+              </div>
+              <h3 className={styles.modalTitle}>
+                {editModal.mode === "markReturn"
+                  ? "Mark Returned from Vacation"
+                  : editModal.mode === "date"
+                    ? `Update ${editModal.label}`
+                    : "Change Vacation Status"}
+              </h3>
+              <p className={styles.modalSub}>
+                for <strong>{editModal.item.employeeName || editModal.item.name}</strong>
+                {editModal.mode === "markReturn" ? " — select actual return date (early or extended)." : ""}
+              </p>
+              <div className={styles.modalField}>
+                <label className={styles.modalLabel}>Vacation Status</label>
+                <select className={styles.modalSelect} value={editModal.newStatus}
+                  disabled={editModal.mode === "markReturn"}
+                  onChange={e => {
+                    const ns = e.target.value;
+                    setEditModal(prev => ({
+                      ...buildEditModalState(prev.item, ns, prev.mode),
+                    }));
+                  }}>
+                  {VACATION_STATUS_EDIT_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              {editModal.newStatus !== "Onsite" && (
+                <>
                   <div className={styles.modalField}>
-                    <label className={styles.modalLabel}>{editModal.secondaryLabel}</label>
-                    <DateInput className={styles.modalInput} value={editModal.secondaryDateValue}
-                      onChange={e => setEditModal(prev => ({ ...prev, secondaryDateValue:e.target.value }))} />
+                    <label className={styles.modalLabel}>{editModal.label}</label>
+                    <DateInput className={styles.modalInput} value={editModal.dateValue}
+                      onChange={e => setEditModal(prev => ({ ...prev, dateValue: e.target.value }))} />
                   </div>
-                )}
-                {editModal.tertiaryFieldKey && (
-                  <div className={styles.modalField}>
-                    <label className={styles.modalLabel}>{editModal.tertiaryLabel}</label>
-                    <DateInput className={styles.modalInput} value={editModal.tertiaryDateValue}
-                      onChange={e => setEditModal(prev => ({ ...prev, tertiaryDateValue:e.target.value }))} />
-                  </div>
-                )}
-              </>
-            )}
-            <div className={styles.modalFooter}>
-              <button className={styles.modalCancelBtn} onClick={() => setEditModal(null)} disabled={editModalSaving}>Cancel</button>
-              <button className={styles.modalSaveBtn} onClick={handleEditDateConfirm} disabled={editModalSaving}>
-                {editModalSaving ? "Saving..." : "Save Changes"}
-              </button>
+                  {editModal.secondaryFieldKey && (
+                    <div className={styles.modalField}>
+                      <label className={styles.modalLabel}>{editModal.secondaryLabel}</label>
+                      <DateInput className={styles.modalInput} value={editModal.secondaryDateValue}
+                        onChange={e => setEditModal(prev => ({ ...prev, secondaryDateValue: e.target.value }))} />
+                    </div>
+                  )}
+                  {editModal.tertiaryFieldKey && (
+                    <div className={styles.modalField}>
+                      <label className={styles.modalLabel}>{editModal.tertiaryLabel}</label>
+                      <DateInput className={styles.modalInput} value={editModal.tertiaryDateValue}
+                        onChange={e => setEditModal(prev => ({ ...prev, tertiaryDateValue: e.target.value }))} />
+                    </div>
+                  )}
+                </>
+              )}
+              <div className={styles.modalFooter}>
+                <button className={styles.modalCancelBtn} onClick={() => setEditModal(null)} disabled={editModalSaving}>Cancel</button>
+                <button className={styles.modalSaveBtn} onClick={handleEditDateConfirm} disabled={editModalSaving}>
+                  {editModalSaving ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
         </ModalPortal>
       )}
 

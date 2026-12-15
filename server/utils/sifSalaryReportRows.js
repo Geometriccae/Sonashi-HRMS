@@ -5,8 +5,12 @@
  */
 
 const Employee = require("../models/Employee");
+const Attendance = require("../models/Attendance");
+const LeaveRequest = require("../models/LeaveRequest");
 const SalarySlip = require("../models/SalarySlip");
 const { getPayrollPeriod } = require("./payrollPayableDays");
+const { isSalarySlipEligibleForMonth } = require("./salarySlipEligibility");
+const { applyEffectiveVacationStatuses } = require("./vacationStatusFromDates");
 const { PLACEHOLDER_EMAIL_HOST } = require("./payslipEmployeeDetails");
 const {
   isPayrollCandidateForPeriod,
@@ -102,15 +106,36 @@ function matchSlipsToEmployees(slips, employees) {
  */
 async function loadSalaryReportRows({ month, year, payrollEligibleOnly = true }) {
   const period = getPayrollPeriod(month, year);
-  const [storedEmployees, companyEmployerMap] = await Promise.all([
+  const monthEndInclusive = period ? new Date(period.end) : null;
+  if (monthEndInclusive) monthEndInclusive.setHours(23, 59, 59, 999);
+  const [storedEmployees, companyEmployerMap, approvedLeaves, attendanceRecords] = await Promise.all([
     Employee.find({}).lean(),
     loadCompanyEmployerMap(),
+    LeaveRequest.find({ status: { $in: ["Approved", "HOD Approved"] } })
+      .populate("employee", "employeeId username emailId")
+      .lean(),
+    period
+      ? Attendance.find({
+          date: { $gte: period.start, $lte: monthEndInclusive },
+        }).lean()
+      : Promise.resolve([]),
   ]);
-  const allEmployees = storedEmployees.map((employee) =>
+  const liveEmployees = applyEffectiveVacationStatuses(storedEmployees, approvedLeaves);
+  const allEmployees = liveEmployees.map((employee) =>
     applyCompanyEmployerMapping(employee, companyEmployerMap)
   );
   const employees = payrollEligibleOnly
-    ? allEmployees.filter((emp) => isPayrollCandidateForPeriod(emp, period))
+    ? allEmployees.filter(
+        (emp) =>
+          isPayrollCandidateForPeriod(emp, period) &&
+          isSalarySlipEligibleForMonth({
+            employee: emp,
+            month,
+            year,
+            attendanceRecords,
+            leaveRequests: approvedLeaves,
+          }).eligible
+      )
     : allEmployees;
 
   const slips = await SalarySlip.find({

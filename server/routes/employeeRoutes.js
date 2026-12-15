@@ -479,7 +479,7 @@ function applyEffectiveVacationStatuses(employees, leaveRequests) {
     const upcomingLeave = employeeLeaves.find(
       (leave) => getEffectiveVacationStatusFromLeave(leave, employee) === 'Vacation Pending'
     );
-    if (upcomingLeave) return { ...employee, vacationStatus: 'Vacation Pending', lastWorkingDay: null };
+    if (upcomingLeave) return { ...employee, vacationStatus: 'Vacation Pending' };
 
     const completedLeave = [...employeeLeaves].reverse().find(
       (leave) => getEffectiveVacationStatusFromLeave(leave, employee) === 'Vacation Approved'
@@ -541,11 +541,13 @@ router.get('/', authMiddleware, async (req, res) => {
     let companyFallbackIds = [];
     if (requestedCompanyCode) {
       const [employeesWithoutCode, companyCodeMap] = await Promise.all([
-        Employee.find({ $or: [
-          { companyCode: { $exists: false } },
-          { companyCode: null },
-          { companyCode: '' },
-        ] }).select('_id office companyCode').lean(),
+        Employee.find({
+          $or: [
+            { companyCode: { $exists: false } },
+            { companyCode: null },
+            { companyCode: '' },
+          ]
+        }).select('_id office companyCode').lean(),
         getCompanyCodeMap(),
       ]);
       companyFallbackIds = applyLiveCompanyCodes(employeesWithoutCode, companyCodeMap)
@@ -1069,9 +1071,6 @@ router.post('/:id/vacation-status', authMiddleware, async (req, res) => {
       hasReturnDate: patch.returnDate !== undefined,
       returnDate: patch.returnDate,
     }));
-    if (vacationStatus === 'Vacation Pending') {
-      patch.lastWorkingDay = null;
-    }
     if (vacationStatus === 'Vacation Approved' || vacationStatus === 'Onsite') patch.attendance = 'Onsite';
 
     Object.assign(employee, patch);
@@ -1215,7 +1214,7 @@ router.put('/:id', authMiddleware, blockViewerWrites, uploadProfilePhoto.single(
     }
 
     const fs = require('fs');
-    try { fs.appendFileSync('c:/ReactWorkSpace/Sonashi-HRMS/server/update_error.log', new Date().toISOString() + ' ERROR: ' + error.message + '\n' + JSON.stringify(error) + '\n'); } catch(e){}
+    try { fs.appendFileSync('c:/ReactWorkSpace/Sonashi-HRMS/server/update_error.log', new Date().toISOString() + ' ERROR: ' + error.message + '\n' + JSON.stringify(error) + '\n'); } catch (e) { }
 
     res.status(500).json({
       message: 'Error updating employee',
@@ -1333,16 +1332,16 @@ router.post('/:id/remarks', authMiddleware, requireAdminOrHod, async (req, res) 
 router.post('/:id/increments', authMiddleware, requireAdminOrHod, async (req, res) => {
   try {
     const { id } = req.params;
-    const { 
-      date, 
-      previousSalary, 
-      incrementAmount, 
-      newSalary, 
-      basicSalaryIncrement, 
-      houseRentIncrement, 
-      travelExpIncrement, 
-      otherIncrement, 
-      reason 
+    const {
+      date,
+      previousSalary,
+      incrementAmount,
+      newSalary,
+      basicSalaryIncrement,
+      houseRentIncrement,
+      travelExpIncrement,
+      otherIncrement,
+      reason
     } = req.body;
 
     const employee = await Employee.findById(id);
@@ -1365,7 +1364,7 @@ router.post('/:id/increments', authMiddleware, requireAdminOrHod, async (req, re
     if (!employee.increments) {
       employee.increments = [];
     }
-    
+
     employee.increments.push(newIncrement);
 
     // Update the main salary details to reflect the increments
@@ -1373,7 +1372,7 @@ router.post('/:id/increments', authMiddleware, requireAdminOrHod, async (req, re
     employee.salaryDetails.houseRent = (employee.salaryDetails.houseRent || 0) + Number(houseRentIncrement || 0);
     employee.salaryDetails.travelExp = (employee.salaryDetails.travelExp || 0) + Number(travelExpIncrement || 0);
     employee.salaryDetails.other = (employee.salaryDetails.other || 0) + Number(otherIncrement || 0);
-    
+
     if (newSalary) {
       employee.salaryDetails.totalSalary = Number(newSalary);
     } else {
@@ -1392,16 +1391,16 @@ router.post('/:id/increments', authMiddleware, requireAdminOrHod, async (req, re
 router.put('/:id/increments/:incrementId', authMiddleware, requireAdminOrHod, async (req, res) => {
   try {
     const { id, incrementId } = req.params;
-    const { 
-      date, 
-      previousSalary, 
-      incrementAmount, 
-      newSalary, 
-      basicSalaryIncrement, 
-      houseRentIncrement, 
-      travelExpIncrement, 
-      otherIncrement, 
-      reason 
+    const {
+      date,
+      previousSalary,
+      incrementAmount,
+      newSalary,
+      basicSalaryIncrement,
+      houseRentIncrement,
+      travelExpIncrement,
+      otherIncrement,
+      reason
     } = req.body;
 
     const employee = await Employee.findById(id);
@@ -1428,12 +1427,12 @@ router.put('/:id/increments/:incrementId', authMiddleware, requireAdminOrHod, as
     if (previousSalary !== undefined) increment.previousSalary = Number(previousSalary);
     if (incrementAmount !== undefined) increment.incrementAmount = Number(incrementAmount);
     if (newSalary !== undefined) increment.newSalary = Number(newSalary);
-    
+
     if (basicSalaryIncrement !== undefined) increment.basicSalaryIncrement = Number(basicSalaryIncrement);
     if (houseRentIncrement !== undefined) increment.houseRentIncrement = Number(houseRentIncrement);
     if (travelExpIncrement !== undefined) increment.travelExpIncrement = Number(travelExpIncrement);
     if (otherIncrement !== undefined) increment.otherIncrement = Number(otherIncrement);
-    
+
     if (reason !== undefined) increment.reason = reason;
 
     await employee.save();
