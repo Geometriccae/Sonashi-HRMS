@@ -7,6 +7,7 @@ const { runDailyHrAlerts } = require('./hrNotificationService');
 const { workingStatusFilter } = require('../utils/employeeStatus');
 const { checkAndSendPendingLeaveReminders } = require('./adminLeaveEmailService');
 const { getLeaveTransporter, sendMailChecked } = require('../utils/emailTransporter');
+const { recordEmailDeliveryLog } = require('./emailSettingsService');
 
 const ALERT_DAYS = [30, 25, 20, 15, 12, 10, 8, 7, 6, 5, 4, 3, 2, 1, 0];
 const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -90,6 +91,23 @@ function getTransporter() {
         };
 
             const mailRes = await sendMailChecked(transporter, mailOptions);
+            for (const recipient of uniqueRecipients) {
+                await recordEmailDeliveryLog({
+                    employeeName: employee?.employeeName || '',
+                    employeeId: employee?.employeeId || '',
+                    notificationType: 'Expiry Notification',
+                    workflowEvent: 'expiryAlert',
+                    recipientEmail: recipient,
+                    recipientRole: recipient === employee?.emailId ? 'Employee' : 'Admin',
+                    subject: mailOptions.subject,
+                    deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+                    messageId: mailRes.messageId || '',
+                    smtpResponse: mailRes.response || '',
+                    failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+                    dedupeKey: `expiry:${String(employee?._id || employee?.employeeName || '')}:${docName}:${diffDays}:${recipient}`,
+                    retryPayload: { from: mailOptions.from, subject: mailOptions.subject, html },
+                });
+            }
             if (mailRes.ok) {
                 console.log(`[Expiry] Email sent for ${employee.employeeName} (${docName}) to ${uniqueRecipients.join(', ')}`);
                 return { sent: true, recipients: uniqueRecipients, messageId: mailRes.messageId };

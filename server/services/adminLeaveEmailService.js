@@ -19,6 +19,12 @@ const {
     sendMailChecked,
     leaveManagementUrl,
 } = require('../utils/emailTransporter');
+const {
+    isWorkflowEnabled,
+    getEmailSettings,
+    getConfiguredManagersSync,
+    recordEmailDeliveryLog,
+} = require('./emailSettingsService');
 
 function escapeRegex(str) {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -464,6 +470,11 @@ async function sendAdminLeaveSubmittedEmail(leave, options = {}) {
         return { skipped: 'not_admin_leave' };
     }
 
+    if (!(await isWorkflowEnabled('leaveRequestSubmitted'))) {
+        console.log(`[AdminLeave] leaveRequestSubmitted disabled in settings — skipping email for ${leaveId}`);
+        return { skipped: 'workflow_disabled' };
+    }
+
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
     const EmployeeModel = options.EmployeeModel || Employee;
     const UserModel = options.UserModel || User;
@@ -510,6 +521,24 @@ async function sendAdminLeaveSubmittedEmail(leave, options = {}) {
         to: manager.email,
         subject,
         html,
+    });
+
+    await recordEmailDeliveryLog({
+        leaveRequestId: leaveId,
+        employeeName: leave?.employeeName || '',
+        employeeId: leave?.employeeId || leave?.linkedEmployeeCode || '',
+        notificationType: 'Leave Request Submitted',
+        workflowEvent: 'leaveRequestSubmitted',
+        recipientEmail: manager.email,
+        recipientName: manager.name || '',
+        recipientRole: 'Manager',
+        subject,
+        deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+        messageId: mailRes.messageId || '',
+        smtpResponse: mailRes.response || '',
+        failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+        dedupeKey: `${leaveId}:leaveRequestSubmitted:${manager.email}`,
+        retryPayload: { from: sender, subject, html, managerName: manager.name || '' },
     });
 
     if (mailRes.ok) {
@@ -569,6 +598,11 @@ async function sendAdminLeaveApprovedEmail(leave, options = {}) {
         return { skipped: 'not_admin_leave' };
     }
 
+    if (!(await isWorkflowEnabled('leaveApprovedNotification'))) {
+        console.log(`[AdminLeave] leaveApprovedNotification disabled in settings — skipping admin approval email for ${leaveId}`);
+        return { skipped: 'workflow_disabled' };
+    }
+
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
     const EmployeeModel = options.EmployeeModel || Employee;
     const UserModel = options.UserModel || User;
@@ -611,6 +645,24 @@ async function sendAdminLeaveApprovedEmail(leave, options = {}) {
         to: admin.email,
         subject,
         html,
+    });
+
+    await recordEmailDeliveryLog({
+        leaveRequestId: leaveId,
+        employeeName: leave?.employeeName || '',
+        employeeId: leave?.employeeId || leave?.linkedEmployeeCode || '',
+        notificationType: 'Leave Approved Notification',
+        workflowEvent: 'leaveApprovedNotification',
+        recipientEmail: admin.email,
+        recipientName: admin.name || '',
+        recipientRole: 'Admin',
+        subject,
+        deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+        messageId: mailRes.messageId || '',
+        smtpResponse: mailRes.response || '',
+        failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+        dedupeKey: `${leaveId}:leaveApprovedNotification:${admin.email}`,
+        retryPayload: { from: sender, subject, html },
     });
 
     if (mailRes.ok) {
@@ -669,6 +721,11 @@ async function sendAdminLeaveRejectedEmail(leave, options = {}) {
         return { skipped: 'not_admin_leave' };
     }
 
+    if (!(await isWorkflowEnabled('leaveRejectedNotification'))) {
+        console.log(`[AdminLeave] leaveRejectedNotification disabled in settings — skipping admin rejection email for ${leaveId}`);
+        return { skipped: 'workflow_disabled' };
+    }
+
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
     const EmployeeModel = options.EmployeeModel || Employee;
     const UserModel = options.UserModel || User;
@@ -711,6 +768,24 @@ async function sendAdminLeaveRejectedEmail(leave, options = {}) {
         to: admin.email,
         subject,
         html,
+    });
+
+    await recordEmailDeliveryLog({
+        leaveRequestId: leaveId,
+        employeeName: leave?.employeeName || '',
+        employeeId: leave?.employeeId || leave?.linkedEmployeeCode || '',
+        notificationType: 'Leave Rejected Notification',
+        workflowEvent: 'leaveRejectedNotification',
+        recipientEmail: admin.email,
+        recipientName: admin.name || '',
+        recipientRole: 'Admin',
+        subject,
+        deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+        messageId: mailRes.messageId || '',
+        smtpResponse: mailRes.response || '',
+        failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+        dedupeKey: `${leaveId}:leaveRejectedNotification:${admin.email}`,
+        retryPayload: { from: sender, subject, html },
     });
 
     if (mailRes.ok) {
@@ -759,6 +834,22 @@ async function sendAdminLeaveRejectedEmail(leave, options = {}) {
 async function resolveApprovalManagerRecipients(leave, { EmployeeModel = Employee, UserModel = User } = {}) {
     if (!leave) return [];
 
+    await getEmailSettings().catch(() => null);
+    const configuredManagers = getConfiguredManagersSync();
+    const activeConfigured = Array.isArray(configuredManagers)
+        ? configuredManagers.filter((m) => m && m.active !== false && isValidEmail(m.email))
+        : [];
+    const inactiveEmailSet = new Set(
+        Array.isArray(configuredManagers)
+            ? configuredManagers.filter((m) => m && m.active === false && m.email).map((m) => String(m.email).trim().toLowerCase())
+            : []
+    );
+    const inactiveNameSet = new Set(
+        Array.isArray(configuredManagers)
+            ? configuredManagers.filter((m) => m && m.active === false && m.managerName).map((m) => String(m.managerName).trim().toLowerCase())
+            : []
+    );
+
     const rawList = [];
     if (Array.isArray(leave.approvalManagers) && leave.approvalManagers.length > 0) {
         rawList.push(...leave.approvalManagers);
@@ -790,9 +881,25 @@ async function resolveApprovalManagerRecipients(leave, { EmployeeModel = Employe
     for (const nameOrEmail of managerNames) {
         if (isValidEmail(nameOrEmail)) {
             const email = nameOrEmail.toLowerCase().trim();
-            if (!seenEmails.has(email)) {
+            if (!inactiveEmailSet.has(email) && !seenEmails.has(email)) {
                 seenEmails.add(email);
                 recipients.push({ email, name: nameOrEmail });
+            }
+            continue;
+        }
+
+        const lowerName = nameOrEmail.toLowerCase();
+        if (inactiveNameSet.has(lowerName)) continue;
+
+        const cfgMatch = activeConfigured.find((m) => {
+            const cfgName = String(m.managerName || '').trim().toLowerCase();
+            return cfgName && (cfgName === lowerName || lowerName.includes(cfgName) || cfgName.includes(lowerName));
+        });
+        if (cfgMatch) {
+            const email = String(cfgMatch.email).trim().toLowerCase();
+            if (!seenEmails.has(email)) {
+                seenEmails.add(email);
+                recipients.push({ email, name: cfgMatch.managerName || nameOrEmail });
             }
             continue;
         }
@@ -974,6 +1081,10 @@ async function sendApprovalManagerRequestEmail(leave, options = {}) {
     const leaveId = String(leave?._id || '');
     if (!leave) return { skipped: 'no_leave' };
 
+    if (!(await isWorkflowEnabled('managerApprovalNotification'))) {
+        return { skipped: 'workflow_disabled' };
+    }
+
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
     const EmployeeModel = options.EmployeeModel || Employee;
     const UserModel = options.UserModel || User;
@@ -1019,6 +1130,23 @@ async function sendApprovalManagerRequestEmail(leave, options = {}) {
             subject,
             html,
         });
+        await recordEmailDeliveryLog({
+            leaveRequestId: leaveId,
+            employeeName: leave?.employeeName || '',
+            employeeId: leave?.employeeId || leave?.linkedEmployeeCode || '',
+            notificationType: 'Manager Approval Notification',
+            workflowEvent: 'managerApprovalNotification',
+            recipientEmail: mgr.email,
+            recipientName: mgr.name || '',
+            recipientRole: 'Manager',
+            subject,
+            deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+            messageId: mailRes.messageId || '',
+            smtpResponse: mailRes.response || '',
+            failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+            dedupeKey: `${leaveId}:managerApprovalNotification:${mgr.email}`,
+            retryPayload: { from: sender, subject, html, managerName: mgr.name || '' },
+        });
         if (mailRes.ok) {
             console.log(`[Leave] Approval request email sent for ${leaveId} to approval manager ${mgr.email}`);
             sent.push(mgr.email);
@@ -1054,6 +1182,9 @@ async function sendPendingLeaveReminderEmail(leave, daysGap, options = {}) {
     if (!leave) return { skipped: 'no_leave' };
     if (leave.status && leave.status !== 'Pending') {
         return { skipped: 'not_pending' };
+    }
+    if (!(await isWorkflowEnabled('leaveReminderNotification'))) {
+        return { skipped: 'workflow_disabled' };
     }
 
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
@@ -1096,6 +1227,23 @@ async function sendPendingLeaveReminderEmail(leave, daysGap, options = {}) {
             to: mgr.email,
             subject,
             html,
+        });
+        await recordEmailDeliveryLog({
+            leaveRequestId: leaveId,
+            employeeName: leave?.employeeName || '',
+            employeeId: leave?.employeeId || leave?.linkedEmployeeCode || '',
+            notificationType: 'Leave Reminder Notification',
+            workflowEvent: 'leaveReminderNotification',
+            recipientEmail: mgr.email,
+            recipientName: mgr.name || '',
+            recipientRole: 'Manager',
+            subject,
+            deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+            messageId: mailRes.messageId || '',
+            smtpResponse: mailRes.response || '',
+            failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+            dedupeKey: `${leaveId}:leaveReminderNotification:${daysGap}:${mgr.email}`,
+            retryPayload: { from: sender, subject, html, managerName: mgr.name || '' },
         });
         if (mailRes.ok) {
             sent.push(mgr.email);
@@ -1188,6 +1336,11 @@ async function sendLeaveApprovalConfirmationToEmployee(leave, options = {}) {
         return { skipped: 'already_sent' };
     }
 
+    if (!(await isWorkflowEnabled('leaveApprovedNotification'))) {
+        console.log(`[Leave] leaveApprovedNotification disabled in settings — skipping employee confirmation for ${leaveId}.`);
+        return { skipped: 'workflow_disabled' };
+    }
+
     const LeaveRequestModel = options.LeaveRequestModel || LeaveRequest;
     const EmployeeModel = options.EmployeeModel || Employee;
     const UserModel = options.UserModel || User;
@@ -1277,6 +1430,24 @@ async function sendLeaveApprovalConfirmationToEmployee(leave, options = {}) {
         to: employeeEmail,
         subject,
         html,
+    });
+
+    await recordEmailDeliveryLog({
+        leaveRequestId: leaveId,
+        employeeName: leave?.employeeName || employeeName,
+        employeeId: leave?.employeeId || leave?.linkedEmployeeCode || '',
+        notificationType: 'Leave Approved Notification',
+        workflowEvent: 'leaveApprovedNotification',
+        recipientEmail: employeeEmail,
+        recipientName: employeeName,
+        recipientRole: 'Employee',
+        subject,
+        deliveryStatus: mailRes.ok ? 'Sent' : 'Failed',
+        messageId: mailRes.messageId || '',
+        smtpResponse: mailRes.response || '',
+        failureReason: mailRes.ok ? '' : (mailRes.error || 'SMTP send failure'),
+        dedupeKey: `${leaveId}:leaveApprovedNotification:${employeeEmail}`,
+        retryPayload: { from: sender, subject, html },
     });
 
     if (mailRes.ok) {

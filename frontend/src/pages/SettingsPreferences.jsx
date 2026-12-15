@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import styles from './SettingsPreferences.module.css';
 import Side from "./sidebar/Sidebar";
 import TopNavbar, { PageBody, pageLayoutStyles } from "../components/TopNavbar";
@@ -73,6 +74,29 @@ const SettingsPreferences = () => {
                 <h1>Settings & Preferences</h1>
                 <p>Personalise your display — choose a colour theme, font family, and text size that work best for you.</p>
               </div>
+              {(() => {
+                let role = localStorage.getItem('role');
+                if (!role) {
+                  try { role = JSON.parse(localStorage.getItem('user') || '{}')?.role; } catch { role = ''; }
+                }
+                return String(role || '').toLowerCase().trim() === 'admin' ? (
+                  <Link
+                    to="/email-notification-settings"
+                    style={{
+                      background: 'var(--brand-600, #1d4ed8)',
+                      color: '#fff',
+                      padding: '10px 18px',
+                      borderRadius: 10,
+                      fontWeight: 600,
+                      fontSize: 13.5,
+                      textDecoration: 'none',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Email Notification Settings →
+                  </Link>
+                ) : null;
+              })()}
             </div>
 
             <div className={styles.section}>

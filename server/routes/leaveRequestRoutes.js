@@ -11,9 +11,14 @@ const {
     getPendingLeaveRecipients,
 } = require('../services/pendingLeaveEmailService');
 const {
-getLeaveTransporter,
+    getLeaveTransporter,
     sendMailChecked,
+    isValidEmail,
 } = require('../utils/emailTransporter');
+const {
+    isWorkflowEnabled,
+    recordEmailDeliveryLog,
+} = require('../services/emailSettingsService');
 const {
     dispatchPendingLeaveSubmissionEmails,
     dispatchLeaveUpdateEmails,
@@ -386,8 +391,19 @@ async function syncEmployeeVacationStatus(leaveRequest) {
 
     /** Flow: When HOD approves or rejects → email to employee. All emails FROM EMAIL_USER. */
     async function sendLeaveStatusToEmployee(leaveRequest, newStatus, customTransporter = null) {
+        const workflowEvent = newStatus === 'Approved'
+            ? 'leaveApproved'
+            : (newStatus === 'Rejected' ? 'leaveRejected' : null);
+        if (workflowEvent) {
+            const enabled = await isWorkflowEnabled(workflowEvent);
+            if (!enabled) {
+                return { skipped: 'workflow_disabled', sent: [], failed: [] };
+            }
+        }
         const transporter = customTransporter !== null ? customTransporter : getLeaveTransporter();
-        if (!transporter) return { skipped: 'no_transporter' };
+        if (!transporter) {
+            return { skipped: 'no_transporter' };
+        }
         try {
             let employeeEmail = null;
             const emp = leaveRequest.employee;
@@ -398,8 +414,30 @@ async function syncEmployeeVacationStatus(leaveRequest) {
                 const user = await User.findById(leaveRequest.employee).select('emailId').lean();
                 employeeEmail = (user && user.emailId && String(user.emailId).trim()) || null;
             }
-            if (!employeeEmail) {
-                console.warn('[Leave] No employee email for leave request', leaveRequest._id);
+            if (!employeeEmail && leaveRequest.employeeId) {
+                const empDoc = await Employee.findOne({ employeeId: leaveRequest.employeeId }).select('emailId').lean();
+                employeeEmail = (empDoc && empDoc.emailId && String(empDoc.emailId).trim()) || null;
+            }
+            const empName = (emp && emp.name) || leaveRequest.employeeName || 'Employee';
+            const empIdStr = (emp && emp.employeeId) || leaveRequest.employeeId || '';
+            const notifType = newStatus === 'Approved'
+                ? 'Leave Approved Notification'
+                : (newStatus === 'Rejected' ? 'Leave Rejected Notification' : `Leave Status (${newStatus})`);
+            if (!employeeEmail || !isValidEmail(employeeEmail)) {
+                console.warn('[Leave] Missing or invalid employee email for leave request', leaveRequest._id);
+                await recordEmailDeliveryLog({
+                    leaveRequestId: leaveRequest._id,
+                    employeeName: empName,
+                    employeeId: empIdStr,
+                    notificationType: notifType,
+                    workflowEvent: workflowEvent || '',
+                    recipientEmail: employeeEmail || '(missing)',
+                    recipientName: empName,
+                    recipientRole: 'Employee',
+                    subject: `Leave Request – ${newStatus}`,
+                    deliveryStatus: 'Failed',
+                    failureReason: 'Missing or invalid employee email address.',
+                });
                 return;
             }
             const startStr = leaveRequest.startDate ? new Date(leaveRequest.startDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
@@ -429,16 +467,50 @@ async function syncEmployeeVacationStatus(leaveRequest) {
                 <p style="margin-top: 20px; color: #555;">Thank you.</p>
             </div>
         `;
+                const mailSubject = `Leave Request – ${statusLabel}`;
                 const mailRes = await sendMailChecked(transporter, {
                     from: `"Auxin Leave" <${process.env.EMAIL_USER}>`,
                     to: employeeEmail,
-                    subject: `Leave Request – ${statusLabel}`,
+                    subject: mailSubject,
                     html,
                 });
-                if(!mailRes.ok) {
-                console.error('[Leave] Failed to email employee:', mailRes.error);
-                return { failed: [employeeEmail], error: mailRes.error };
-            }
+                if (!mailRes.ok) {
+                    console.error('[Leave] Failed to email employee:', mailRes.error);
+                    await recordEmailDeliveryLog({
+                        leaveRequestId: leaveRequest._id,
+                        employeeName: empName,
+                        employeeId: empIdStr,
+                        notificationType: notifType,
+                        workflowEvent: workflowEvent || '',
+                        recipientEmail: employeeEmail,
+                        recipientName: empName,
+                        recipientRole: 'Employee',
+                        subject: mailSubject,
+                        deliveryStatus: 'Failed',
+                        failureReason: mailRes.error || 'SMTP send failed',
+                        retryPayload: {
+                            type: 'direct_email',
+                            to: employeeEmail,
+                            subject: mailSubject,
+                            html,
+                        },
+                    });
+                    return { failed: [employeeEmail], error: mailRes.error };
+                }
+            await recordEmailDeliveryLog({
+                leaveRequestId: leaveRequest._id,
+                employeeName: empName,
+                employeeId: empIdStr,
+                notificationType: notifType,
+                workflowEvent: workflowEvent || '',
+                recipientEmail: employeeEmail,
+                recipientName: empName,
+                recipientRole: 'Employee',
+                subject: mailSubject,
+                deliveryStatus: 'Sent',
+                messageId: mailRes.messageId || '',
+                smtpResponse: mailRes.response || '',
+            });
             console.log('[Leave] Sent status to employee:', employeeEmail);
             return { sent: [employeeEmail] };
         } catch (err) {
@@ -1016,13 +1088,14 @@ async function syncEmployeeVacationStatus(leaveRequest) {
             const isAdminLeave = String(requesterRole || '').toLowerCase() === 'admin';
 
             if (savedRequest.status === 'Pending') {
-                    dispatchPendingLeaveSubmissionEmails(savedRequest, {
-                        isAdminLeave,
-                        transporter: getLeaveTransporter(),
+                dispatchPendingLeaveSubmissionEmails(savedRequest, {
+                    isAdminLeave,
+                    includeHrSubmission: true,
+                    transporter: getLeaveTransporter(),
                     submitter: req.user,
-    io: req.app.get('io'),
-            }).catch (e => console.error('[Leave] Pending leave submission email dispatch error:', e?.message || e));
-        }
+                    io: req.app.get('io'),
+                }).catch((e) => console.error('[Leave] Pending leave submission email dispatch error:', e?.message || e));
+            }
 
 if (!isPastLeave) {
     const io = req.app.get('io');

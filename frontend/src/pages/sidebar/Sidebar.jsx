@@ -215,6 +215,15 @@ function Sidebar() {
                   active={isActive("/settings-preferences")}
                   onNavigate={handleNavClick}
                 />
+                {String(userRole || "").toLowerCase().trim() === "admin" && (
+                  <NavItem
+                    to={readPersistedPath("email-notification-settings", "/email-notification-settings")}
+                    icon={settings}
+                    label="Email Notification Settings"
+                    active={isActive("/email-notification-settings")}
+                    onNavigate={handleNavClick}
+                  />
+                )}
                 <NavItem
                   to={readPersistedPath("profile", "/profile")}
                   icon={settings}

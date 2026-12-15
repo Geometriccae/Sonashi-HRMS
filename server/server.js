@@ -40,6 +40,7 @@ const expenseRoutes = require('./routes/expenseRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const sifRoutes = require('./routes/sifRoutes');
 const salaryAdvanceRoutes = require('./routes/salaryAdvanceRoutes');
+const emailSettingsRoutes = require('./routes/emailSettingsRoutes');
 const { initExpiryCron } = require('./services/expiryService');
 const { initVacationStatusCron } = require('./services/vacationStatusService');
 const { sendThreeDayPendingReminders } = require('./services/leaveApprovalWorkflowService');
@@ -352,6 +353,7 @@ app.use('/api/options', optionRoutes);
 app.use('/api/sif', sifRoutes);
 app.use('/api/salary-advances', salaryAdvanceRoutes);
 app.use('/api/salary-advance', salaryAdvanceRoutes);
+app.use('/api/email-settings', emailSettingsRoutes);
 
 
 // ====== DATABASE CONNECTION ======
@@ -412,6 +414,8 @@ const reactRoutes = [
   '/teammanagement',
   '/venkat',
   '/leave-requests',
+  '/settings-preferences',
+  '/email-notification-settings',
   '/example'
 ];
 

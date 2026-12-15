@@ -36,6 +36,8 @@ async function dispatchPendingLeaveSubmissionEmails(savedRequest, options = {}) 
 
     const initWorkflowFn = options.initWorkflowFn || initAndSendLeaveApprovalWorkflow;
     const sendAdminSubmissionFn = options.sendAdminSubmissionFn || sendAdminLeaveSubmittedEmail;
+    const sendHrSubmissionFn = options.sendHrSubmissionFn || sendAdminHrNotification;
+    const leaveObj = typeof savedRequest.toObject === 'function' ? savedRequest.toObject() : savedRequest;
 
     let workflowResult = null;
     try {
@@ -51,7 +53,6 @@ async function dispatchPendingLeaveSubmissionEmails(savedRequest, options = {}) 
 
     let adminResult = null;
     if (isAdminLeave) {
-        const leaveObj = typeof savedRequest.toObject === 'function' ? savedRequest.toObject() : savedRequest;
         try {
             adminResult = await sendAdminSubmissionFn(leaveObj, {
                 transporter,
@@ -67,7 +68,32 @@ async function dispatchPendingLeaveSubmissionEmails(savedRequest, options = {}) 
         }
     }
 
-    return { workflowResult, adminResult };
+    let hrSubmissionResult = null;
+    if (options.includeHrSubmission) {
+        const alreadyNotified = [
+            ...(Array.isArray(workflowResult?.sent) ? workflowResult.sent : []),
+            ...(Array.isArray(adminResult?.sent) ? adminResult.sent : []),
+        ];
+        const sender = options.from || `"Sonashi HRMS" <${process.env.EMAIL_USER}>`;
+        try {
+            hrSubmissionResult = await sendHrSubmissionFn({
+                leave: leaveObj,
+                managerName: savedRequest.reportingManager || 'Assigned Manager',
+                action: 'Submitted',
+                overallStatus: 'Pending',
+                remarks: savedRequest.reason || '',
+                transporter,
+                sender,
+                excludeRecipients: alreadyNotified,
+                UserModel: options.UserModel,
+                LeaveRequestModel: options.LeaveRequestModel,
+            });
+        } catch (err) {
+            console.error('[LeaveWorkflow] HR submission email error:', err?.message || err);
+        }
+    }
+
+    return { workflowResult, adminResult, hrSubmissionResult };
 }
 
 /**

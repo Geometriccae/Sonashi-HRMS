@@ -28,7 +28,28 @@ const SalarySlips = lazy(() => import("./pages/SalarySlips"));
 const CompanyDocument = lazy(() => import("./pages/CompanyDocument"));
 const AnnualVacations = lazy(() => import("./pages/AnnualVacations"));
 const SettingsPreferences = lazy(() => import("./pages/SettingsPreferences"));
+const EmailNotificationSettings = lazy(() => import("./pages/EmailNotificationSettings"));
 const HrMetricsDashboardPage = lazy(() => import("./pages/HrMetricsDashboardPage"));
+
+const AdminRoute = ({ children }) => {
+  const token = localStorage.getItem("token");
+  if (!token) {
+    return <Navigate to="/" replace />;
+  }
+  let role = localStorage.getItem("role");
+  if (!role) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("user") || "{}");
+      role = parsed?.role || "";
+    } catch {
+      role = "";
+    }
+  }
+  if (String(role || "").toLowerCase().trim() !== "admin") {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+};
 
 const RouteFallback = () => (
   <div
@@ -77,6 +98,7 @@ function App() {
                 <Route path="/hr-metrics-dashboard" element={<ProtectedRoute><HrMetricsDashboardPage /></ProtectedRoute>} />
                 <Route path="/venkat" element={<ProtectedRoute><Venkat /></ProtectedRoute>} />
                 <Route path="/settings-preferences" element={<ProtectedRoute><SettingsPreferences /></ProtectedRoute>} />
+                <Route path="/email-notification-settings" element={<AdminRoute><EmailNotificationSettings /></AdminRoute>} />
                 <Route path="/example" element={<Example />} />
               </Routes>
             </Suspense>
