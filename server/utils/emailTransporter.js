@@ -131,26 +131,63 @@ async function sendMailChecked(transporter, mailOptions) {
     }
 }
 
-/**
- * Production/configured backend URL from environment variables.
- * Never invents a localhost URL when unset.
- */
-function getBackendBaseUrl() {
-    const raw = String(process.env.BACKEND_URL || process.env.SERVER_URL || '').trim();
-    return raw ? raw.replace(/\/+$/, '') : '';
+let runtimeUrlOverrides = {
+    backendUrl: '',
+    frontendUrl: '',
+};
+let detectedBackendUrl = '';
+
+function normalizeBaseUrl(raw) {
+    const clean = String(raw || '').trim();
+    return clean ? clean.replace(/\/+$/, '') : '';
+}
+
+function setDetectedBackendUrlFromRequest(req) {
+    if (!req || typeof req.get !== 'function') return;
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    if (!rawHost || /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost)) return;
+    const rawProto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+    const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+    detectedBackendUrl = normalizeBaseUrl(`${proto}://${rawHost}`);
+}
+
+function getDetectedBackendUrl() {
+    return detectedBackendUrl;
+}
+
+function setRuntimeEmailUrls({ backendUrl, frontendUrl } = {}) {
+    if (backendUrl !== undefined) {
+        runtimeUrlOverrides.backendUrl = normalizeBaseUrl(backendUrl);
+    }
+    if (frontendUrl !== undefined) {
+        runtimeUrlOverrides.frontendUrl = normalizeBaseUrl(frontendUrl);
+    }
 }
 
 /**
- * Production/configured frontend URL from environment variables.
+ * Production/configured backend URL from UI settings, environment variables, or request host.
  * Never invents a localhost URL when unset.
  */
-function getFrontendBaseUrl() {
-    const raw = String(process.env.FRONTEND_URL || process.env.CLIENT_URL || '').trim();
-    return raw ? raw.replace(/\/+$/, '') : '';
+function getBackendBaseUrl(overrideUrl) {
+    const explicit = normalizeBaseUrl(overrideUrl);
+    if (explicit) return explicit;
+    if (runtimeUrlOverrides.backendUrl) return runtimeUrlOverrides.backendUrl;
+    return normalizeBaseUrl(process.env.BACKEND_URL || process.env.SERVER_URL) || detectedBackendUrl;
 }
 
-function leaveManagementUrl() {
-    const base = getFrontendBaseUrl();
+/**
+ * Production/configured frontend URL from UI settings or environment variables.
+ * Never invents a localhost URL when unset.
+ */
+function getFrontendBaseUrl(overrideUrl) {
+    const explicit = normalizeBaseUrl(overrideUrl);
+    if (explicit) return explicit;
+    if (runtimeUrlOverrides.frontendUrl) return runtimeUrlOverrides.frontendUrl;
+    return normalizeBaseUrl(process.env.FRONTEND_URL || process.env.CLIENT_URL);
+}
+
+function leaveManagementUrl(overrideFrontendUrl) {
+    const base = getFrontendBaseUrl(overrideFrontendUrl);
     return base ? `${base}/leave-requests` : '';
 }
 
@@ -161,6 +198,9 @@ module.exports = {
     getLeaveTransporter,
     formatSmtpError,
     sendMailChecked,
+    setRuntimeEmailUrls,
+    setDetectedBackendUrlFromRequest,
+    getDetectedBackendUrl,
     getBackendBaseUrl,
     getFrontendBaseUrl,
     leaveManagementUrl,

@@ -41,9 +41,11 @@ const leaveDaysLabel = (leave) => {
     return `${n} ${n === 1 ? 'day' : 'days'}`;
 };
 
+const { getFrontendBaseUrl } = require('../utils/emailTransporter');
+
 /** View link to the login-protected Leave Management page (no new auth). */
 function leaveManagementUrl() {
-    const base = String(process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
+    const base = getFrontendBaseUrl();
     return base ? `${base}/leave-requests` : '';
 }
 

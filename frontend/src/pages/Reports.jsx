@@ -98,7 +98,6 @@ const getEmployeePersonCode = (emp) => {
     emp.workPermitNo ||
     emp.personCode ||
     emp.personId ||
-    emp.labourCardNumber ||
     ""
   ).replace(/\D/g, "");
 };
@@ -152,7 +151,8 @@ const mapEmployeeMasterRow = (e) => {
     "Emirates ID Expiry": formatReportDate(e.emiratesIdExpiryDate),
     "Passport No": pickPassportNo(e),
     "Passport Expiry": formatReportDate(e.passportExpiryDate),
-    "Person Code": pickLabourCardNumber(e),
+    "Person Code": e.workPermitNo || "",
+    "Labour Card Number": pickLabourCardNumber(e),
     "Labour Card Expiry": formatReportDate(pickLabourCardExpiry(e)),
     "Visa Expiry": formatReportDate(e.visaExpiryDate),
     "Work Permit No": e.workPermitNo || "",
@@ -1030,7 +1030,8 @@ function Reports() {
           "Passport Status": passportStatus,
           "Visa Expiry": e.visaExpiryDate ? new Date(e.visaExpiryDate).toLocaleDateString('en-GB') : "Not set",
           "Visa Status": visaStatus,
-          "Person Code": pickLabourCardNumber(e),
+          "Person Code": e.workPermitNo || "",
+          "Labour Card Number": pickLabourCardNumber(e),
           "Labour Card Expiry": labourExpiry ? new Date(labourExpiry).toLocaleDateString('en-GB') : "Not set",
           "Labour Card Status": laborStatus
         };

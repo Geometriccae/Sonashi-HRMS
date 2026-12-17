@@ -1303,8 +1303,8 @@ function EditEmployeeModal({ isOpen, onClose, onSubmit, employee, canManageCompa
               />
 
               <InputField
-                label="Person Code"
-                placeholder="Person Code"
+                label="Labour Card Number"
+                placeholder="Labour Card Number"
                 value={formData.labourCardNumber}
                 onChange={(e) =>
                   handleInputChange("labourCardNumber", e.target.value)
@@ -1673,7 +1673,7 @@ function EditEmployeeModal({ isOpen, onClose, onSubmit, employee, canManageCompa
           ],
           [
             {
-              label: "Person Code",
+              label: "Labour Card Number",
               value: formData.labourCardNumber || "Not provided",
             },
             {

@@ -12,6 +12,7 @@ const {
   generateSifContent,
   parseSifContent,
   getPayableAmount,
+  getPersonId,
   employeeWithSlipPayable,
   EMPLOYER_BANK_ROUTING_CODE,
 } = require("./sifUtils");
@@ -65,6 +66,23 @@ test("PDF Generation - Individual Employee PDF matches SIF dataset exactly", () 
   assert(pdfBuffer.length > 5000, "PDF buffer must contain substantial document content");
   // PDF header signature %PDF-
   assert.equal(pdfBuffer.slice(0, 5).toString("utf8"), "%PDF-");
+});
+
+test("SIF uses actual Person Code (workPermitNo) and never falls back to Labour Card Number", () => {
+  assert.equal(
+    getPersonId({
+      workPermitNo: "10074007721874",
+      labourCardNumber: "99999999999999",
+    }),
+    "10074007721874"
+  );
+  assert.equal(
+    getPersonId({
+      workPermitNo: "",
+      labourCardNumber: "99999999999999",
+    }),
+    ""
+  );
 });
 
 test("PDF Generation - Company-wide PDF with skipped/excluded records includes summary and reasons", () => {
@@ -481,5 +499,22 @@ test("PDF and SIF share one dataset for any month: count, net, person code, excl
     skipped: [...generated.skipped, ...companyExcluded],
   });
   assert.equal(pdfBuffer.slice(0, 5).toString("utf8"), "%PDF-");
+});
+
+test("SIF uses actual Person Code (workPermitNo) and never falls back to Labour Card Number", () => {
+  assert.equal(
+    getPersonId({
+      workPermitNo: "10074007721874",
+      labourCardNumber: "99999999999999",
+    }),
+    "10074007721874"
+  );
+  assert.equal(
+    getPersonId({
+      workPermitNo: "",
+      labourCardNumber: "99999999999999",
+    }),
+    ""
+  );
 });
 

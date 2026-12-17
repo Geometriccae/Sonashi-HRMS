@@ -489,7 +489,7 @@ export function buildEmployeeMasterPdfRows(rawRows = []) {
     item.Nationality || "—",
     item["Passport No"] || "—",
     item["Passport Expiry"] || "—",
-    item["Person Code"] || item["Labour Card Number"] || "—",
+    item["Person Code"] || "—",
     item["Labour Card Expiry"] || "—",
     item["Visa Expiry"] || "—",
     item["Emirates ID"] || "—",
@@ -552,7 +552,7 @@ export function buildDocumentExpiryPdfRows(rawRows = []) {
     item["Passport Status"] || "—",
     item["Visa Expiry"] || "—",
     item["Visa Status"] || "—",
-    item["Person Code"] || item["Labour Card Number"] || "—",
+    item["Person Code"] || "—",
     item["Labour Card Expiry"] || "—",
     item["Labour Card Status"] || "—",
   ]);

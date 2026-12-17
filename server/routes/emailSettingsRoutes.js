@@ -36,7 +36,7 @@ router.get('/', async (req, res) => {
                 .lean()
                 .catch(() => []),
         ]);
-        const diagnostics = getEmailEnvironmentDiagnostics();
+        const diagnostics = getEmailEnvironmentDiagnostics(settings);
         res.json({
             settings,
             diagnostics,
@@ -54,7 +54,7 @@ router.get('/', async (req, res) => {
 router.put('/', async (req, res) => {
     try {
         const updated = await updateEmailSettings(req.body || {}, req.user);
-        const diagnostics = getEmailEnvironmentDiagnostics();
+        const diagnostics = getEmailEnvironmentDiagnostics(updated);
         res.json({
             message: 'Email notification settings updated successfully.',
             settings: updated,
@@ -67,9 +67,10 @@ router.put('/', async (req, res) => {
 });
 
 // GET /api/email-settings/diagnostics — Safe environment diagnostics (no credentials exposed)
-router.get('/diagnostics', (req, res) => {
+router.get('/diagnostics', async (req, res) => {
     try {
-        res.json(getEmailEnvironmentDiagnostics());
+        const settings = await getEmailSettings();
+        res.json(getEmailEnvironmentDiagnostics(settings));
     } catch (err) {
         res.status(500).json({ message: err.message || 'Failed to read diagnostics' });
     }

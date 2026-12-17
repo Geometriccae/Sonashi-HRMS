@@ -252,7 +252,6 @@ class SalaryAdvanceService {
         digitsOnly(empDoc.workPermitNo) ||
         digitsOnly(empDoc.personCode) ||
         digitsOnly(empDoc.personId) ||
-        digitsOnly(empDoc.labourCardNumber) ||
         digitsOnly(item.workPermitNo || item.personCode || item.personId || '');
 
       if (empidRaw.length === 14) {

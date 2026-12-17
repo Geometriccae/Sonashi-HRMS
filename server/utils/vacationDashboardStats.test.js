@@ -5,6 +5,7 @@ const {
   filterReturnedBackEmployees,
   sortVacationTabRows,
   getTabDefaultSortField,
+  getCategorySortSpec,
 } = require('./vacationDashboardStats');
 
 const NOW = new Date(2026, 9, 16);
@@ -111,4 +112,11 @@ test('Preserves manual sort order override when sortField / sortOrder are suppli
     byName.map((r) => r.employeeName),
     ['Alice', 'Bob', 'Charlie']
   );
+});
+
+test('getCategorySortSpec sorts visaExpiry and passportExpiry by expiry date ascending', () => {
+  assert.deepEqual(getCategorySortSpec('visaExpiry'), { visaExpiryDate: 1, employeeName: 1 });
+  assert.deepEqual(getCategorySortSpec('passportExpiry'), { passportExpiryDate: 1, employeeName: 1 });
+  assert.deepEqual(getCategorySortSpec('active'), { createdAt: -1 });
+  assert.deepEqual(getCategorySortSpec('total'), { createdAt: -1 });
 });

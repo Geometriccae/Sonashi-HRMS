@@ -107,6 +107,7 @@ const EmailNotificationSettings = () => {
     // Editable settings
     const [managers, setManagers] = useState([]);
     const [additionalHrEmails, setAdditionalHrEmails] = useState([]);
+    const [hrEmail, setHrEmail] = useState("");
     const [hrOverrideEnabled, setHrOverrideEnabled] = useState(false);
     const [hrOverrideEmail, setHrOverrideEmail] = useState("");
     const [workflows, setWorkflows] = useState({
@@ -167,6 +168,7 @@ const EmailNotificationSettings = () => {
             const s = res?.settings || {};
             setManagers(Array.isArray(s.managers) ? s.managers : []);
             setAdditionalHrEmails(Array.isArray(s.additionalHrEmails) ? s.additionalHrEmails : []);
+            setHrEmail(s.hrEmail || "");
             setHrOverrideEnabled(Boolean(s.hrOverrideEnabled));
             setHrOverrideEmail(s.hrOverrideEmail || "");
             setWorkflows({
@@ -177,7 +179,7 @@ const EmailNotificationSettings = () => {
                 leaveRejectedNotification: s.workflows?.leaveRejectedNotification !== false,
                 leaveReminderNotification: s.workflows?.leaveReminderNotification !== false,
             });
-            setEnvHrEmail(s.envHrEmail || res?.diagnostics?.hrEmail?.effectiveDefault || "hr@sonashi.ae");
+            setEnvHrEmail(res?.diagnostics?.hrEmail?.effectiveDefault || s.envHrEmail || "hr@sonashi.ae");
             setSystemAdminHrUsers(Array.isArray(s.systemAdminHrUsers) ? s.systemAdminHrUsers : []);
             setDiagnostics(res?.diagnostics || null);
             setEmployeeOptions(Array.isArray(res?.employeeOptions) ? res.employeeOptions : []);
@@ -355,6 +357,12 @@ const EmailNotificationSettings = () => {
 
     const handleSaveConfiguration = async () => {
         setBanner(null);
+        const cleanHrEmail = hrEmail.trim().toLowerCase();
+
+        if (cleanHrEmail && !isValidClientEmail(cleanHrEmail)) {
+            setBanner({ type: "error", text: "Please enter a valid Primary HR Email address." });
+            return;
+        }
         if (hrOverrideEnabled && !isValidClientEmail(hrOverrideEmail)) {
             setBanner({ type: "error", text: "Please enter a valid HR override email address." });
             return;
@@ -364,6 +372,7 @@ const EmailNotificationSettings = () => {
             const res = await emailSettingsService.updateSettings({
                 managers,
                 additionalHrEmails,
+                hrEmail: cleanHrEmail,
                 hrOverrideEnabled,
                 hrOverrideEmail,
                 workflows,
@@ -371,8 +380,14 @@ const EmailNotificationSettings = () => {
             const s = res?.settings || {};
             if (Array.isArray(s.managers)) setManagers(s.managers);
             if (Array.isArray(s.additionalHrEmails)) setAdditionalHrEmails(s.additionalHrEmails);
+            setHrEmail(s.hrEmail || "");
             if (s.workflows) setWorkflows(s.workflows);
-            if (res?.diagnostics) setDiagnostics(res.diagnostics);
+            if (res?.diagnostics) {
+                setDiagnostics(res.diagnostics);
+                if (res.diagnostics.hrEmail?.effectiveDefault) {
+                    setEnvHrEmail(res.diagnostics.hrEmail.effectiveDefault);
+                }
+            }
             setBanner({ type: "success", text: res?.message || "Email notification settings saved successfully." });
         } catch (err) {
             setBanner({
@@ -536,19 +551,29 @@ const EmailNotificationSettings = () => {
                                         <div className={styles.diagLabel}>BACKEND_URL</div>
                                         <div className={styles.diagValue}>
                                             {diagnostics.backendUrl?.value || "NOT SET"}
+                                            {diagnostics.backendUrl?.source === "ui"
+                                                ? " (UI Config)"
+                                                : diagnostics.backendUrl?.source === "auto"
+                                                    ? " (Auto-detected)"
+                                                    : ""}
                                         </div>
                                     </div>
                                     <div className={styles.diagCard}>
                                         <div className={styles.diagLabel}>FRONTEND_URL</div>
                                         <div className={styles.diagValue}>
                                             {diagnostics.frontendUrl?.value || "NOT SET"}
+                                            {diagnostics.frontendUrl?.source === "ui" && " (UI Config)"}
                                         </div>
                                     </div>
                                     <div className={styles.diagCard}>
                                         <div className={styles.diagLabel}>HR_EMAIL</div>
                                         <div className={styles.diagValue}>
                                             {diagnostics.hrEmail?.effectiveDefault || "hr@sonashi.ae"}
-                                            {!diagnostics.hrEmail?.envSet && " (Default Fallback)"}
+                                            {diagnostics.hrEmail?.source === "ui"
+                                                ? " (UI Config)"
+                                                : diagnostics.hrEmail?.source === "override"
+                                                    ? " (Override)"
+                                                    : !diagnostics.hrEmail?.envSet && " (Default Fallback)"}
                                         </div>
                                     </div>
                                 </div>
@@ -757,7 +782,7 @@ const EmailNotificationSettings = () => {
 
                                     <div className={styles.diagGrid} style={{ marginBottom: 16 }}>
                                         <div className={styles.diagCard}>
-                                            <div className={styles.diagLabel}>Configured HR_EMAIL (Env / Default)</div>
+                                            <div className={styles.diagLabel}>Effective Primary HR Email</div>
                                             <div className={styles.diagValue}>{envHrEmail}</div>
                                         </div>
                                         <div className={styles.diagCard}>
@@ -767,6 +792,20 @@ const EmailNotificationSettings = () => {
                                                     ? systemAdminHrUsers.map((u) => `${u.username} (${u.email})`).join(", ")
                                                     : "Loaded dynamically from database"}
                                             </div>
+                                        </div>
+                                    </div>
+
+                                    <div className={styles.formGrid} style={{ marginBottom: 16 }}>
+                                        <div className={styles.fieldGroup} style={{ maxWidth: 420 }}>
+                                            <label htmlFor="primary-hr-email">Primary HR Email (UI Configurable)</label>
+                                            <input
+                                                id="primary-hr-email"
+                                                type="email"
+                                                className={styles.input}
+                                                placeholder="hr@sonashi.ae"
+                                                value={hrEmail}
+                                                onChange={(e) => setHrEmail(e.target.value)}
+                                            />
                                         </div>
                                     </div>
 

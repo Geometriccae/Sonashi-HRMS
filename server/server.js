@@ -333,6 +333,12 @@ app.post('/api/client-remarks/:clientId', authMiddleware, async (req, res) => {
 });
 
 const optionRoutes = require('./routes/optionRoutes');
+const { setDetectedBackendUrlFromRequest } = require('./utils/emailTransporter');
+
+app.use((req, res, next) => {
+  setDetectedBackendUrlFromRequest(req);
+  next();
+});
 
 app.use('/api/salary-slips', salarySlipRoutes);
 app.use('/api/employees', employeeRoutes);

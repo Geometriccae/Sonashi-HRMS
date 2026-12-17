@@ -570,4 +570,60 @@ test('Email Settings & Notification Diagnostics Suite', async (t) => {
             restoreEnv();
         }
     });
+
+    await t.test('10. UI-configurable backendUrl, frontendUrl, and hrEmail -> resolves without env vars and clears warnings', async () => {
+        const restoreEnv = makeEnvGuard();
+        try {
+            delete process.env.BACKEND_URL;
+            delete process.env.FRONTEND_URL;
+            delete process.env.HR_EMAIL;
+            process.env.EMAIL_USER = 'sender@sonashi.ae';
+            process.env.EMAIL_PASS = 'valid-app-pass-16ch';
+
+            const SettingsModel = makeInMemorySettingsModel({
+                key: 'default',
+                managers: [],
+                additionalHrEmails: [],
+            });
+
+            await assert.rejects(
+                () => updateEmailSettings({ backendUrl: 'not-a-url' }, null, { SettingsModel }),
+                /Invalid Backend URL/i
+            );
+            await assert.rejects(
+                () => updateEmailSettings({ hrEmail: 'bad-email' }, null, { SettingsModel }),
+                /Invalid primary HR email/i
+            );
+
+            const updated = await updateEmailSettings(
+                {
+                    backendUrl: 'https://backend.sonashi.in/',
+                    frontendUrl: 'https://hrms.sonashi.in/',
+                    hrEmail: 'people-ops@sonashi.ae',
+                },
+                null,
+                { SettingsModel }
+            );
+
+            assert.equal(updated.backendUrl, 'https://backend.sonashi.in');
+            assert.equal(updated.frontendUrl, 'https://hrms.sonashi.in');
+            assert.equal(updated.hrEmail, 'people-ops@sonashi.ae');
+
+            const { getBackendBaseUrl, getFrontendBaseUrl } = require('../utils/emailTransporter');
+            assert.equal(getBackendBaseUrl(), 'https://backend.sonashi.in');
+            assert.equal(getFrontendBaseUrl(), 'https://hrms.sonashi.in');
+
+            const diag = getEmailEnvironmentDiagnostics(updated);
+            assert.equal(diag.backendUrl.set, true);
+            assert.equal(diag.backendUrl.source, 'ui');
+            assert.equal(diag.frontendUrl.set, true);
+            assert.equal(diag.frontendUrl.source, 'ui');
+            assert.equal(diag.hrEmail.effectiveDefault, 'people-ops@sonashi.ae');
+            assert.equal(diag.hrEmail.source, 'ui');
+            assert.equal(diag.warnings.length, 0);
+        } finally {
+            clearEmailSettingsCache();
+            restoreEnv();
+        }
+    });
 });

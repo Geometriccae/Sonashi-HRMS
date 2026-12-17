@@ -31,7 +31,6 @@ const getPersonId = (emp) => {
     emp.workPermitNo ||
     emp.personCode ||
     emp.personId ||
-    emp.labourCardNumber ||
     "";
   return digitsOnly(raw);
 };

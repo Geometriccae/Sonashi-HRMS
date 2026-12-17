@@ -10,6 +10,8 @@ const {
     getLeaveTransporter,
     formatSmtpError,
     sendMailChecked,
+    setRuntimeEmailUrls,
+    getDetectedBackendUrl,
     getBackendBaseUrl,
     getFrontendBaseUrl,
 } = require('../utils/emailTransporter');
@@ -39,11 +41,34 @@ function isDbConnected() {
 function clearEmailSettingsCache() {
     settingsCache = null;
     settingsCacheAt = 0;
+    setRuntimeEmailUrls({ backendUrl: '', frontendUrl: '' });
 }
 
 function setEmailSettingsCacheForTest(settings) {
     settingsCache = settings || null;
     settingsCacheAt = settings ? Date.now() : 0;
+    setRuntimeEmailUrls({
+        backendUrl: settings?.backendUrl || '',
+        frontendUrl: settings?.frontendUrl || '',
+    });
+}
+
+function normalizeHttpUrl(raw, fieldLabel) {
+    const clean = String(raw || '').trim().replace(/\/+$/, '');
+    if (!clean) return '';
+    if (!/^https?:\/\//i.test(clean)) {
+        const err = new Error(`Invalid ${fieldLabel}: must start with http:// or https://`);
+        err.statusCode = 400;
+        throw err;
+    }
+    try {
+        new URL(clean);
+    } catch (_) {
+        const err = new Error(`Invalid ${fieldLabel}: "${raw}"`);
+        err.statusCode = 400;
+        throw err;
+    }
+    return clean;
 }
 
 function sanitizeSecretText(text) {
@@ -94,14 +119,31 @@ async function execLeanSafe(query) {
  * Resolves safe SMTP & Hostinger production environment diagnostics
  * without ever returning credentials or secrets.
  */
-function getEmailEnvironmentDiagnostics() {
+function getEmailEnvironmentDiagnostics(settings = null) {
+    const activeSettings = settings || settingsCache || {};
     const smtpCfg = getConfiguredSmtpCredentials();
     const emailUser = String(process.env.EMAIL_USER || '').trim();
     const hasPass = Boolean(String(process.env.EMAIL_PASS || '').replace(/\s+/g, '').trim());
-    const backendUrl = getBackendBaseUrl();
-    const frontendUrl = getFrontendBaseUrl();
+
+    const uiBackendUrl = String(activeSettings.backendUrl || '').trim().replace(/\/+$/, '');
+    const envBackendUrl = String(process.env.BACKEND_URL || process.env.SERVER_URL || '').trim().replace(/\/+$/, '');
+    const autoBackendUrl = getDetectedBackendUrl();
+    const backendUrl = uiBackendUrl || envBackendUrl || autoBackendUrl;
+    const backendSource = uiBackendUrl ? 'ui' : (envBackendUrl ? 'env' : (autoBackendUrl ? 'auto' : 'unset'));
+
+    const uiFrontendUrl = String(activeSettings.frontendUrl || '').trim().replace(/\/+$/, '');
+    const envFrontendUrl = String(process.env.FRONTEND_URL || process.env.CLIENT_URL || '').trim().replace(/\/+$/, '');
+    const frontendUrl = uiFrontendUrl || envFrontendUrl;
+    const frontendSource = uiFrontendUrl ? 'ui' : (envFrontendUrl ? 'env' : 'unset');
+
+    const uiHrEmail = isValidEmail(activeSettings.hrEmail) ? String(activeSettings.hrEmail).trim().toLowerCase() : '';
+    const overrideHrEmail = (activeSettings.hrOverrideEnabled && isValidEmail(activeSettings.hrOverrideEmail))
+        ? String(activeSettings.hrOverrideEmail).trim().toLowerCase()
+        : '';
     const rawHrEmail = String(process.env.HR_EMAIL || '').trim();
-    const effectiveHrEmail = isValidEmail(rawHrEmail) ? rawHrEmail.toLowerCase() : 'hr@sonashi.ae';
+    const envHrEmail = isValidEmail(rawHrEmail) ? rawHrEmail.toLowerCase() : '';
+    const effectiveHrEmail = overrideHrEmail || uiHrEmail || envHrEmail || 'hr@sonashi.ae';
+    const hrSource = overrideHrEmail ? 'override' : (uiHrEmail ? 'ui' : (envHrEmail ? 'env' : 'default'));
 
     const warnings = [];
     if (!smtpCfg.valid) {
@@ -110,17 +152,19 @@ function getEmailEnvironmentDiagnostics() {
     if (!backendUrl) {
         warnings.push('BACKEND_URL is not configured; email Approve/Reject action links will be omitted.');
     } else if (/localhost|127\.0\.0\.1/i.test(backendUrl) && process.env.NODE_ENV === 'production') {
-        warnings.push('BACKEND_URL points to localhost in production; expected https://backend.sonashi.in.');
+        warnings.push('BACKEND_URL points to localhost in production.');
     }
     if (!frontendUrl) {
         warnings.push('FRONTEND_URL is not configured; portal links in emails will be omitted.');
     } else if (/localhost|127\.0\.0\.1/i.test(frontendUrl) && process.env.NODE_ENV === 'production') {
-        warnings.push('FRONTEND_URL points to localhost in production; expected https://hrms.sonashi.in.');
+        warnings.push('FRONTEND_URL points to localhost in production.');
     }
-    if (!rawHrEmail) {
-        warnings.push('HR_EMAIL is not set in environment; using default hr@sonashi.ae.');
-    } else if (!isValidEmail(rawHrEmail)) {
-        warnings.push(`HR_EMAIL "${rawHrEmail}" is not a valid email address; using default hr@sonashi.ae.`);
+    if (!overrideHrEmail && !uiHrEmail && !envHrEmail) {
+        if (rawHrEmail && !isValidEmail(rawHrEmail)) {
+            warnings.push(`HR_EMAIL "${rawHrEmail}" is not a valid email address; using fallback hr@sonashi.ae. Configure Primary HR Email below.`);
+        } else {
+            warnings.push('HR_EMAIL is not configured in UI or environment; using fallback hr@sonashi.ae. Configure Primary HR Email below.');
+        }
     }
 
     return {
@@ -141,16 +185,21 @@ function getEmailEnvironmentDiagnostics() {
         backendUrl: {
             set: Boolean(backendUrl),
             value: backendUrl,
+            source: backendSource,
             isLocalhost: /localhost|127\.0\.0\.1/i.test(backendUrl),
         },
         frontendUrl: {
             set: Boolean(frontendUrl),
             value: frontendUrl,
+            source: frontendSource,
             isLocalhost: /localhost|127\.0\.0\.1/i.test(frontendUrl),
         },
         hrEmail: {
-            envSet: Boolean(rawHrEmail),
+            envSet: Boolean(envHrEmail),
             envValue: rawHrEmail,
+            uiSet: Boolean(uiHrEmail),
+            uiValue: uiHrEmail,
+            source: hrSource,
             effectiveDefault: effectiveHrEmail,
         },
         warnings,
@@ -211,6 +260,9 @@ async function getEmailSettings(options = {}) {
             additionalHrEmails: [],
             hrOverrideEnabled: false,
             hrOverrideEmail: '',
+            hrEmail: '',
+            backendUrl: '',
+            frontendUrl: '',
             workflows: { ...DEFAULT_WORKFLOWS },
             isPersisted: false,
         };
@@ -225,6 +277,9 @@ async function getEmailSettings(options = {}) {
             additionalHrEmails: [],
             hrOverrideEnabled: false,
             hrOverrideEmail: '',
+            hrEmail: '',
+            backendUrl: '',
+            frontendUrl: '',
             workflows: { ...DEFAULT_WORKFLOWS },
         });
         doc = typeof doc.toObject === 'function' ? doc.toObject() : doc;
@@ -255,6 +310,9 @@ async function getEmailSettings(options = {}) {
         additionalHrEmails: Array.isArray(doc.additionalHrEmails) ? doc.additionalHrEmails : [],
         hrOverrideEnabled: Boolean(doc.hrOverrideEnabled),
         hrOverrideEmail: String(doc.hrOverrideEmail || '').trim().toLowerCase(),
+        hrEmail: isValidEmail(doc.hrEmail) ? String(doc.hrEmail).trim().toLowerCase() : '',
+        backendUrl: String(doc.backendUrl || '').trim().replace(/\/+$/, ''),
+        frontendUrl: String(doc.frontendUrl || '').trim().replace(/\/+$/, ''),
         workflows: normalizeWorkflows(doc.workflows),
         envHrEmail: primaryEnvHr,
         systemAdminHrUsers,
@@ -263,6 +321,10 @@ async function getEmailSettings(options = {}) {
 
     settingsCache = normalized;
     settingsCacheAt = Date.now();
+    setRuntimeEmailUrls({
+        backendUrl: normalized.backendUrl,
+        frontendUrl: normalized.frontendUrl,
+    });
     return normalized;
 }
 
@@ -393,6 +455,23 @@ async function updateEmailSettings(payload = {}, actorUser = null, options = {})
         updateDoc.hrOverrideEmail = overrideEmail;
     }
 
+    // 2b. Validate UI-Configurable Primary HR Email & Application URLs
+    if (payload.hrEmail !== undefined) {
+        const cleanHrEmail = String(payload.hrEmail || '').trim().toLowerCase();
+        if (cleanHrEmail && !isValidEmail(cleanHrEmail)) {
+            const err = new Error(`Invalid primary HR email address: "${payload.hrEmail}"`);
+            err.statusCode = 400;
+            throw err;
+        }
+        updateDoc.hrEmail = cleanHrEmail;
+    }
+    if (payload.backendUrl !== undefined) {
+        updateDoc.backendUrl = normalizeHttpUrl(payload.backendUrl, 'Backend URL');
+    }
+    if (payload.frontendUrl !== undefined) {
+        updateDoc.frontendUrl = normalizeHttpUrl(payload.frontendUrl, 'Frontend URL');
+    }
+
     // 3. Validate Notification Workflows
     if (payload.workflows !== undefined) {
         if (!payload.workflows || typeof payload.workflows !== 'object') {
@@ -451,6 +530,7 @@ async function getConfiguredHrOptions(options = {}) {
     return {
         hrOverrideEnabled: Boolean(settings?.hrOverrideEnabled && isValidEmail(settings?.hrOverrideEmail)),
         hrOverrideEmail: settings?.hrOverrideEmail ? settings.hrOverrideEmail.trim().toLowerCase() : '',
+        hrEmail: isValidEmail(settings?.hrEmail) ? settings.hrEmail.trim().toLowerCase() : '',
         additionalHrEmails: additional,
     };
 }

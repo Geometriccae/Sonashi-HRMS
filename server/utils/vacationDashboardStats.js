@@ -911,6 +911,16 @@ async function getVacationTabPage(options = {}) {
   };
 }
 
+function getCategorySortSpec(category) {
+  if (category === 'visaExpiry') {
+    return { visaExpiryDate: 1, employeeName: 1 };
+  }
+  if (category === 'passportExpiry') {
+    return { passportExpiryDate: 1, employeeName: 1 };
+  }
+  return { createdAt: -1 };
+}
+
 /** Dashboard drill-down categories (not vacation tabs). */
 async function getDashboardCategoryPage(options = {}) {
   const category = String(options.category || '').trim();
@@ -969,7 +979,7 @@ async function getDashboardCategoryPage(options = {}) {
   const [employees, total, leaveList] = await Promise.all([
     Employee.find(filter)
       .select(EMP_LEAN_FIELDS)
-      .sort({ createdAt: -1 })
+      .sort(getCategorySortSpec(category))
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
@@ -999,4 +1009,5 @@ module.exports = {
   sortVacationTabRows,
   getTabDefaultSortField,
   getItemSortDate,
+  getCategorySortSpec,
 };

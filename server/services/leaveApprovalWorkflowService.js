@@ -436,13 +436,13 @@ async function resolveAdminHrEmails({ UserModel = User, excludeRecipients = [] }
         });
     };
 
-    const hrOpts = await getConfiguredHrOptions().catch(() => ({ hrOverrideEnabled: false, hrOverrideEmail: '', additionalHrEmails: [] }));
+    const hrOpts = await getConfiguredHrOptions().catch(() => ({ hrOverrideEnabled: false, hrOverrideEmail: '', hrEmail: '', additionalHrEmails: [] }));
 
     if (hrOpts.hrOverrideEnabled && hrOpts.hrOverrideEmail) {
         addEmail(hrOpts.hrOverrideEmail);
     } else {
-        // Always include configured HR notification recipient (defaults to hr@sonashi.ae)
-        addEmail(process.env.HR_EMAIL || 'hr@sonashi.ae');
+        // Use UI-configured primary HR email, falling back to HR_EMAIL env var or default
+        addEmail(hrOpts.hrEmail || process.env.HR_EMAIL || 'hr@sonashi.ae');
     }
     if (process.env.ADMIN_EMAIL) addEmail(process.env.ADMIN_EMAIL);
     (hrOpts.additionalHrEmails || []).forEach(addEmail);

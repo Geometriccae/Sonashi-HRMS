@@ -35,6 +35,9 @@ const emailNotificationSettingsSchema = new mongoose.Schema(
         },
         hrOverrideEnabled: { type: Boolean, default: false },
         hrOverrideEmail: { type: String, default: '', trim: true, lowercase: true },
+        hrEmail: { type: String, default: '', trim: true, lowercase: true },
+        backendUrl: { type: String, default: '', trim: true },
+        frontendUrl: { type: String, default: '', trim: true },
         workflows: {
             leaveRequestSubmitted: { type: Boolean, default: true },
             managerApprovalNotification: { type: Boolean, default: true },
